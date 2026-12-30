@@ -65,6 +65,21 @@ A loose development binary uses `BLOODYCLIPPER_ENGINE` or searches PATH for `rus
 
 The checks exercise queue state, private pasteboards, cancellation and requeueing, drag payloads, and a relocated bundle. The live Finder picker and drops into third-party chats require interactive verification.
 
+### Smaller local bundle
+
+[See the measured comparison](docs/benchmark.md). The complete signed app is 4.23 MB, down from 15.31 MB with the full helper. It matched RustyClipper’s 1.66 MB output for a three-file batch.
+
+With Rust 1.99+ and Cargo available, pass an explicit trusted [RustyClipper source checkout](https://github.com/entrptaher/RustyClipper/tree/c2ab713c180896ba6b61b09746e69d1ed32b1440) to the alternative packaging script.
+
+```sh
+sh macos/package-lean.sh /path/to/RustyClipper
+sh macos/check-package.sh
+```
+
+This builds the same `build/BloodyClipper.app` with a file-only helper. It stages six unmodified RustyClipper modules in a temporary build directory, uses [locked codec dependencies](macos/lean/Cargo.lock), and omits the second app's GUI and clipboard runtime. Blood supplies file paths, including for staged clipboard images. TIFF files still go through MediaWorker. The private raw clipboard conversion command and MCP server are outside this helper's scope.
+
+The script reuses an existing `target/RustyClipper.app/Contents/Helpers/MediaWorker` from the checkout when present. Ensure it matches the source. Otherwise it runs the checkout's Swift worker build script. Available license notices are copied into the bundle. The original `macos/package.sh` remains available if you only have an app bundle.
+
 ## Dependencies
 
 [Blood and Blood UI](BLOOD-LICENSE.txt) are MIT-licensed. See Blood’s [third-party notices](https://github.com/anomalyco/blood/blob/v0.0.19/THIRD-PARTY-NOTICES.md). The [original drop artwork](https://github.com/entrptaher/RustyClipper/blob/1c543bd95cde7aef30fbb2933f035f7d1ae49a92/assets/bloodyclipper.svg) comes from this project's earlier design. The packaging script copies available dependency notices. Review redistribution terms before distributing a binary.

@@ -1,0 +1,80 @@
+{
+  "RustyClipper": {
+    "bundle_bytes": 13735785,
+    "files": {
+      "Contents/Helpers/MediaWorker": 612848,
+      "Contents/Info.plist": 1310,
+      "Contents/MacOS/rustyclipper": 11766224,
+      "Contents/Resources/RustyClipper.icns": 1350998,
+      "Contents/Resources/WebP-LICENSE": 1496,
+      "Contents/_CodeSignature/CodeResources": 2909
+    },
+    "fixtures": {
+      "Book.pdf": {
+        "bytes": 2352504,
+        "sha256": "d7704fdc365b499a2fa5013753db0f0fccec9b2ed3e689c0fd3719d78cf7df46"
+      },
+      "Book.small.pdf": {
+        "bytes": 594295,
+        "sha256": "66168d0c5f922796ef63956a684847ec722cc95fef6aab0a6b47099230e289e3"
+      },
+      "Photo.jpg": {
+        "bytes": 1038753,
+        "sha256": "7640b4419b6ff95e0ed622365e84d4d6fb720c6146d7645da7251754653d753d"
+      },
+      "Photo.small.jpg": {
+        "bytes": 495767,
+        "sha256": "2c25084f601b2c7c19f91451e84c5fd2e74fb10c7fa481082cffb18bf98cc4cb"
+      },
+      "Recording.mov": {
+        "bytes": 9118489,
+        "sha256": "254fddf2cc39a9deb3323904a54b56defebc47fa05f81c8ef9e20e981911da36"
+      },
+      "Recording.small.mp4": {
+        "bytes": 565006,
+        "sha256": "b3dbcdb5d558769424470df64b651db9b2abc11752824c6ca671270f96930940"
+      }
+    }
+  },
+  "BloodyClipper": {
+    "bundle_bytes": 4229553,
+    "files": {
+      "Contents/Helpers/MediaWorker": 612848,
+      "Contents/Info.plist": 888,
+      "Contents/MacOS/BloodyClipper": 1683968,
+      "Contents/MacOS/rustyclipper": 683472,
+      "Contents/Resources/BLOOD-LICENSE.txt": 1064,
+      "Contents/Resources/BloodyClipper.icns": 1215499,
+      "Contents/Resources/THIRD-PARTY-NOTICES.md": 24456,
+      "Contents/Resources/UNICODE-LICENSE.txt": 1995,
+      "Contents/Resources/WebP-LICENSE": 1496,
+      "Contents/_CodeSignature/CodeResources": 3867
+    },
+    "fixtures": {
+      "Book.pdf": {
+        "bytes": 2352504,
+        "sha256": "d7704fdc365b499a2fa5013753db0f0fccec9b2ed3e689c0fd3719d78cf7df46"
+      },
+      "Book.small.pdf": {
+        "bytes": 594295,
+        "sha256": "af03883575dc86a90e4d6f825a7c3b648ec0f8fd44b493620dbd6ec070a1ed99"
+      },
+      "Photo.jpg": {
+        "bytes": 1038753,
+        "sha256": "7640b4419b6ff95e0ed622365e84d4d6fb720c6146d7645da7251754653d753d"
+      },
+      "Photo.small.jpg": {
+        "bytes": 495767,
+        "sha256": "2c25084f601b2c7c19f91451e84c5fd2e74fb10c7fa481082cffb18bf98cc4cb"
+      },
+      "Recording.mov": {
+        "bytes": 9118489,
+        "sha256": "254fddf2cc39a9deb3323904a54b56defebc47fa05f81c8ef9e20e981911da36"
+      },
+      "Recording.small.mp4": {
+        "bytes": 565006,
+        "sha256": "b5c3009e6cf4df133643ebb345b80937df991248fd0d328db3f80bde6ef1cae1"
+      }
+    }
+  }
+}
