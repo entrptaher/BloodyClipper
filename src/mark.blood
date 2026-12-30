@@ -2,41 +2,25 @@ namespace bloodyclipper
 
 fn point(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x,y) }
 
-// The outline passes through a narrow tip and opens into a circular bulb.
-// A triangle fan keeps the highlight fixed relative to the light source.
-fn paint_drop(mut c: ui.canvas.Ctx) {
-    let light = rgb(0xFF3450u32)
-    let deep = rgb(0x8F001Eu32)
-    let hot = rgb(0xFF153Eu32)
-    let hub = point(57.0,32.0)
-    for side in 0..2u64 {
-        let sign: f32 = if side == 0 { -1.0 } else { 1.0 }
-        let last = point(66.0,2.0)
-        let color = light
-        for j in 1..31u64 {
-            let t = j.to_f32()/30.0
-            let y = if t < 0.5 { 2.0 + 75.0*t } else { 39.5 + 23.5*std.f32.sin((t-0.5)*3.141593) }
-            let r = if t < 0.5 { 23.5*t*t*(12.0-16.0*t) } else { 23.5*std.f32.cos((t-0.5)*3.141593) }
-            let edge = point(66.0+sign*r,y)
-            let v = if t < 0.60 { t/0.60 } else { (1.0-t)/0.40 }
-            let shade = ui.Color.mix_srgb(light,deep,if side == 0 { v*0.35 } else { v })
-            // A small overlap closes seams from antialiasing the radial edges.
-            let overlap = point(last.x+(last.x-edge.x)*0.18,last.y+(last.y-edge.y)*0.18)
-            c.tri(hub,overlap,edge,hot,color,shade,0u32)
-            last = edge
-            color = shade
-        }
-    }
-    c.quad_bezier(point(48.0,38.0),point(49.0,30.0),point(60.0,20.0),ui.canvas.StrokeStyle {width:3.0,ink:rgb(0xFFF2F4u32)})
-    c.line(point(48.0,41.0),point(48.0,43.0),ui.canvas.StrokeStyle {width:2.5,ink:rgb(0xFFFFFFu32)})
+fn load_mark(host: u64) -> ui.ImageId needs { Platform, ui.WindowHost } {
+    let n = 152u64*152*4
+    let pixels = std.bytes.Bytes.zeroed(n)
+    let dst: [u8] = pixels.slice_mut(0,n)
+    if Platform.mark(mut dst) != n { return ui.ImageId.none() }
+    let id = ui.WindowHost.image(host,0,pixels.view_of(),152,152)
+    ui.ImageId {raw:id.to_u32()}
+}
+
+fn ripples(mut c: ui.canvas.Ctx, lift: f32) {
     for i in 0..2u64 {
-        let r = if i == 0 { 31.0 } else { 53.0 }
-        let d = if i == 0 { 3.0 } else { 6.0 }
-        let st = ui.canvas.StrokeStyle { width:1.25,ink:light.with_alpha(if i == 0 { 0.8 } else { 0.37 }) }
+        let r = if i == 0 { 23.0+6.0*lift } else { 39.0+8.0*lift }
+        let d = if i == 0 { 2.6 } else { 5.0 }
+        let ink = rgb(0xFF3450u32).with_alpha(if i == 0 { 0.8 } else { 0.37 })
+        let stroke = ui.canvas.StrokeStyle {width:0.9,ink}
         for half in 0..2u64 {
             let k = if half == 0 { -1.0 } else { 1.0 }
-            c.cubic_bezier(point(66.0-r,70.0),point(66.0-r,70.0-k*1.333*d),
-                point(66.0+r,70.0-k*1.333*d),point(66.0+r,70.0),st)
+            c.cubic_bezier(point(50.0-r,52.0),point(50.0-r,52.0-k*1.333*d),
+                point(50.0+r,52.0-k*1.333*d),point(50.0+r,52.0),stroke)
         }
     }
 }

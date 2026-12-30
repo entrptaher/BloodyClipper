@@ -1,0 +1,53 @@
+// Compiled alongside the unmodified draw, shell and on functions.
+// All pointer events go through the Blood window host, including the releases.
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, Platform } {
+        if std.os.args().len() > 0 {
+            let saved = State {}
+            let _ = action(RESTORE,[],0,false)
+            while poll() is .Some(e) { consume(mut saved,e) }
+            assert saved.quality == "small" && saved.limit == 1
+            std.sys.Stdio.eprintln("Reloaded Smaller and 1 MB in a fresh process")
+            return 0u8
+        }
+        let r = ui.app.Runner.open_headless<u64,Msg>(.Retina2x)
+        defer r.close()
+        let s = State {}
+        let n = 916u64*608*4
+        let pixels = std.bytes.Bytes.zeroed(n)
+        let xs: [i64;10] = [276,422,367,283,156,400,381,312,182,268]
+        let ys: [i64;10] = [241,76,116,76,182,76,182,76,116,216]
+        for frame in 0..300u64 {
+            let i = frame / 30
+            let prev = if i > 0 { i-1 } else { 0u64 }
+            let step = frame%30
+            let t = if step >= 16 { 16i64 } else { step.to_i64() }
+            let d = t*t*(48-2*t)
+            let x = xs[prev]+(xs[i]-xs[prev])*d/4096
+            let y = ys[prev]+(ys[i]-ys[prev])*d/4096
+            let kind = if step == 18 && i > 0 && i < 9 { 4u64 } else if step == 21 && i > 0 && i < 9 { 5u64 } else { 3u64 }
+            if frame > 0 {
+                let _ = ui.WindowHost.post_event(r.window_handle(1u64),kind,0,x*16,y*16)
+            }
+            r.wake_now()
+            let _ = r.next(mut s,shell,
+                { _win, state, mut v => draw(state,mut v) },
+                { mut state, move msg, mut _cmds => on(mut state,move msg) })
+            let host = r.window_handle(1u64)
+            if frame == 0 { s.mark = load_mark(host); r.invalidate(1u64) }
+            let dst: [u8] = pixels.slice_mut(0,n)
+            assert ui.WindowHost.read_pixels(host,mut dst) == n
+            try { std.sys.Fs.write_atomic("frames/$frame.bgra",pixels.view_of())? } catch { _ => return 2u8 }
+            std.sys.Stdio.eprintln("$frame $x $y $kind ${s.quality} ${s.limit}")
+            if step == 29 {
+                if i == 1 || i == 5 { assert s.picker == .Quality }
+                if i == 3 || i == 7 { assert s.picker == .Size }
+                if i == 2 { assert s.quality == "high" && s.picker == .Closed }
+                if i == 4 { assert s.limit == 25 && s.picker == .Closed }
+                if i == 6 { assert s.quality == "small" && s.picker == .Closed }
+                if i == 8 { assert s.limit == 1 && s.picker == .Closed }
+            }
+        }
+        0u8
+    }
+}

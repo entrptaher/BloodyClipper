@@ -1,120 +1,358 @@
 namespace bloodyclipper
 
-fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex,1.0) }
 
-fn button_style(bg: u32, hover: u32, ink: u32) -> ui.Style {
-    ui.Style {
-        bg: .Some(rgb(bg)), hover_bg: .Some(rgb(hover)), radius: 9.0,
-        color: .Some(rgb(ink)), font: ui.Font { face: ui.FACE_BOLD, size_pt: 13.0 }
+@derive(Copy)
+struct Palette {
+    bg: u32
+    ink: u32
+    muted: u32
+    button: u32
+    accent: u32
+    line: u32
+    soft: u32
+    hover: u32
+    good: u32
+}
+
+fn palette(dark: bool) -> Palette {
+    if dark {
+        Palette { bg:0x201B1Du32, ink:0xFFF7F8u32, muted:0xCDBFC3u32, button:0xD21540u32,
+            accent:0xFF94A6u32, line:0x4B3C41u32, soft:0x46212Cu32, hover:0x592636u32, good:0x81DAC0u32 }
+    } else {
+        Palette { bg:0xFFFAFBu32, ink:0x28141Au32, muted:0x796269u32, button:0xCE0D36u32,
+            accent:0xB90A31u32, line:0xEBDEE1u32, soft:0xFFECF0u32, hover:0xFBE2E7u32, good:0x116B54u32 }
     }
 }
 
-fn draw(s: State, mut v: ui.View<Msg>) {
-    let bg = v.style(ui.Style { bg: .Some(rgb(0x1A1419u32)) })
-    let card = v.style(ui.Style { bg: .Some(rgb(0x301820u32)), radius: 16.0, border_w: 1.0, border: .Some(rgb(0x673040u32)) })
-    let plate = v.style(ui.Style { bg: .Some(rgb(0x281F25u32)), radius: 11.0 })
-    let heading = v.style(ui.Style { color: .Some(rgb(0xFFF8FAu32)), font: ui.Font { face: ui.FACE_BOLD, size_pt: 20.0 } })
-    let body = v.style(ui.Style { color: .Some(rgb(0xFFF8FAu32)), font: ui.Font { face: ui.FACE_BOLD, size_pt: 14.0 } })
-    let soft = v.style(ui.Style { color: .Some(rgb(0xCEBCC5u32)), font: ui.Font { size_pt: 12.0 } })
-    let good = v.style(ui.Style { color: .Some(rgb(0x8CE2C3u32)), font: ui.Font { size_pt: 12.0 } })
-    let accent = v.style(button_style(0xCF123Bu32,0xE9214Eu32,0xFFFFFFu32))
-    let quiet = v.style(button_style(0x372930u32,0x4C3440u32,0xFFE8F0u32))
-    let on = v.style(button_style(0x55192Bu32,0x6E2139u32,0xFFB5C4u32))
-    let n = s.rows.len()
-    let count = count_selected(s)
-    let ready = share(s).len()
-    let busy = s.active != 0
-    let over = selected_size(s) > s.limit * 1000000
-    let quality: str = if s.quality == "balanced" { "Balanced" } else if s.quality == "high" { "High quality" } else { "Smaller" }
-    v.key(.Char { ch: 'v' },ui.Mods { cmd: true },.Paste)
-    v.key(.Char { ch: 'c' },ui.Mods { cmd: true },.Copy)
-    v.key(.Char { ch: 'o' },ui.Mods { cmd: true },.Choose)
-    v.key(.Char { ch: 'a' },ui.Mods { cmd: true },.All)
-    v.key(.Char { ch: '.' },ui.Mods { cmd: true },.Cancel)
-    v.key(.Escape,ui.Mods {},.Compact)
-    v.key(.Enter,ui.Mods {},.Compress)
-    v.col("root",ui.Box { h: .Fill, style: bg, gap: 12.0 }.with_pad_all(16.0)) { mut v =>
-        v.row("head",ui.Box { h: .Fixed(34.0), align: .Center, gap: 8.0 }) { mut v =>
-            v.spacer("drag-grip",.Fixed(100.0),.Hug)
-            v.label_styled("BloodyClipper",heading)
-            v.spacer("space",.Fill,.Hug)
-            v.button_box("choose","Add…",.Fixed(67.0),.Fixed(34.0),quiet,.Choose)
-            v.button_box("paste","Paste  ⌘V",.Fixed(94.0),.Fixed(34.0),accent,.Paste)
+fn face(size: f32, strong: bool, color: u32) -> ui.Style {
+    ui.Style {
+        font: ui.Font { size_pt:size, face:if strong { ui.FACE_BOLD } else { 0u8 } },
+        color:.Some(rgb(color))
+    }
+}
+
+fn button(mut v: ui.View<Msg>, key: str, label: str, msg: Msg, p: Palette) {
+    let style = v.style(ui.Style { bg:.Some(rgb(p.soft)), hover_bg:.Some(rgb(p.hover)),
+        radius:8.0, text_align:.Some(.Center), ..face(12.0,true,p.accent) }.with_pad_xy(10.0,6.0))
+    v.button_box(key,label,.Hug,.Fixed(28.0),style,msg)
+}
+
+fn tool(mut v: ui.View<Msg>, key: str, glyph: str, label: str, p: Palette, msg: Msg) {
+    let hover = v.style(ui.Style { hover_bg:.Some(rgb(p.hover)), radius:8.0 })
+    v.system_symbol_styled(key,glyph,28.0,15.0,1u8,.Color(rgb(p.muted)),hover)
+    v.on_click(msg)
+    v.describe(0u8,label)
+}
+
+// Route the complete row, including its padding and glyph, through one target.
+fn toggle(mut v: ui.View<Msg>, key: str, label: str, enabled: bool, msg: Msg, p: Palette, strong: bool) {
+    let text = v.style(face(if strong { 13.0 } else { 12.5 },strong,p.ink))
+    v.row(key,ui.Box { w:.Hug, h:.Fixed(30.0), align:.Center, gap:7.0 }) { mut v =>
+        v.on_click(msg)
+        v.describe(0u8,label)
+        v.describe_switch(enabled)
+        let position = v.spring("slide",if enabled { 1.0 } else { 0.0 },ui.motion.SWIFT)
+        v.canvas_static("track",ui.Size {w:30.0,h:18.0}, |mut c| {
+            let fill = ui.Color.mix_srgb(rgb(p.muted).with_alpha(0.48),rgb(p.button),position)
+            c.line(point(9.0,9.0),point(21.0,9.0),ui.canvas.StrokeStyle {ink:fill,width:18.0,caps:ui.CAP_ROUND})
+            let x = 9.0 + 12.0*position
+            c.line(point(x-0.1,9.0),point(x+0.1,9.0),ui.canvas.StrokeStyle {ink:rgb(0xFFFFFFu32),width:14.0,caps:ui.CAP_ROUND})
+        })
+        v.label_styled(label,text)
+    }
+}
+
+fn check(mut v: ui.View<Msg>, enabled: bool, label: str, msg: Msg, p: Palette) {
+    let style = v.style(ui.Style { radius:6.0, bg:.Some(rgb(if enabled { p.button } else { p.bg })),
+        border:.Some(rgb(p.muted).with_alpha(0.65)),border_w:if enabled { 0.0 } else { 1.0 } })
+    v.row("check",ui.Box {style,w:.Fixed(19.0),h:.Fixed(19.0),align:.Center,justify:.Center}) { mut v =>
+        v.on_click(msg)
+        v.describe(0u8,label)
+        v.describe_switch(enabled)
+        if enabled { v.system_symbol("tick","checkmark",17.0,13.0,2u8,.Color(rgb(0xFFFFFFu32))) }
+    }
+}
+
+fn quality_width(s: State) -> u64 {
+    if s.quality == "high" { 111 } else if s.quality == "small" { 83 } else { 91 }
+}
+
+fn options(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let pill = v.style(ui.Style {bg:.Some(rgb(p.soft)),hover_bg:.Some(rgb(p.hover)),radius:8.0})
+    let text = v.style(face(13.0,true,p.accent))
+    let small = v.style(face(12.0,false,p.accent))
+    let quality = if s.quality == "balanced" { "Balanced" } else if s.quality == "high" { "High quality" } else { "Smaller" }
+    v.row("options",ui.Box {h:.Fixed(42.0),align:.Center,gap:6.0}) { mut v =>
+        toggle(mut v,"auto","Auto-compress",s.automatic,.Auto,p,true)
+        v.spacer("space",.Fill,.Hug)
+        v.row("limit",ui.Box {style:pill,w:.Hug,h:.Fixed(28.0),align:.Center}.with_pad_xy(8.0,0.0)) { mut v =>
+            v.on_click(.Limit)
+            v.describe(if s.picker == .Size { ui.EXPANDED } else { 0u8 },"Combined size limit")
+            v.label_styled("${s.limit} MB total",small)
         }
-        v.row("options",ui.Box { h: .Fixed(32.0), gap: 8.0, align: .Center }) { mut v =>
-            v.button_box("auto", if s.automatic { "✓  Auto-compress" } else { "Auto-compress" },.Fill,.Fixed(32.0),if s.automatic { on } else { quiet },.Auto)
-            v.describe_switch(s.automatic)
-            v.button_box("limit","${s.limit} MB total  ⌄",.Fixed(128.0),.Fixed(32.0),quiet,.Limit)
-            v.button_box("quality","$quality  ⌄",.Fixed(126.0),.Fixed(32.0),quiet,.Quality)
+        v.row("quality",ui.Box {style:pill,w:.Fixed(quality_width(s).to_f32()),h:.Fixed(28.0),align:.Center,justify:.Center,gap:5.0}) { mut v =>
+            v.on_click(.Quality)
+            v.describe(if s.picker == .Quality { ui.EXPANDED } else { 0u8 },"Compression quality")
+            v.label_styled(quality,text)
+            v.system_symbol("arrow",if s.picker == .Quality { "chevron.up" } else { "chevron.down" },14.0,11.0,2u8,.Color(rgb(p.accent)))
         }
-        if n == 0 {
-            v.col("well",ui.Box { style: card, h: .Fill, gap: 9.0, align: .Center, justify: .Center }) { mut v =>
-                v.canvas_static("drop",ui.Size {w:132.0,h:80.0},paint_drop)
-                v.label_styled("Drop files here",heading)
-                v.label_styled("Images, videos, audio and PDFs",soft)
-                v.button_box("picker","Choose files…",.Fixed(136.0),.Fixed(35.0),quiet,.Choose)
+    }
+}
+
+fn header(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let title = v.style(face(16.0,true,p.ink))
+    let white = v.style(face(13.0,true,0xFFFFFFu32))
+    let keys = v.style(face(12.0,false,0xFFE7ECu32))
+    let paste = v.style(ui.Style {bg:.Some(rgb(p.button)),hover_bg:.Some(rgb(0xE32049u32)),radius:8.0})
+    v.row("head",ui.Box {h:.Fixed(54.0),align:.Center,gap:4.0}) { mut v =>
+        // AppKit hosts the system buttons and draggable 28 pt icon here.
+        v.spacer("buttons",.Fixed(47.0),.Hug)
+        v.row("grip",ui.Box {w:.Fixed(28.0),h:.Fixed(30.0),align:.Center,justify:.Center}) { mut v =>
+            if s.preview_host == 0 && !s.mark.is_none() {
+                v.image("mark",ui.Size {w:28.0,h:28.0},s.mark)
             }
+        }
+        v.label_styled(if s.settings { "Settings" } else { "BloodyClipper" },title)
+        v.spacer("space",.Fill,.Hug)
+        if s.settings {
+            button(mut v,"done","Done",.Settings,p)
         } else {
-            v.row("summary",ui.Box { gap: 8.0, align: .Center, h: .Fixed(28.0) }) { mut v =>
-                v.button_box("all", if count == n { "✓" } else { "All" },.Fixed(38.0),.Fixed(27.0),if count == n { accent } else { quiet },.All)
-                let summary = if over { "Over ${s.limit} MB limit" } else if ready > 0 { "$ready ready · ${size_label(selected_size(s))}" } else if count == 0 { "$n in tray" } else { "$count selected" }
-                v.label_styled(summary,body)
-                v.spacer("space",.Fill,.Hug)
-                if busy { v.button_box("cancel-all","Cancel all",.Fixed(90.0),.Fixed(27.0),on,.Cancel) }
-                v.button_box("clear","Clear",.Fixed(62.0),.Fixed(27.0),quiet,.Clear)
+            tool(mut v,"choose","plus","Add files",p,.Choose)
+            v.row("paste",ui.Box {style:paste,w:.Fixed(81.0),h:.Fixed(29.0),gap:7.0,align:.Center,justify:.Center}) { mut v =>
+                v.on_click(.Paste)
+                v.describe(0u8,"Paste files")
+                v.label_styled("Paste",white)
+                v.label_styled("⌘V",keys)
             }
-            v.scroll("files",ui.Box { h: .Fill, gap: 5.0 }) { mut v =>
-                for row in s.rows {
-                    let id = row.id
-                    v.row_ix(id,ui.Box { h: .Fixed(55.0), style: plate, align: .Center, gap: 9.0 }.with_pad_all(8.0)) { mut v =>
-                        v.button_box("check",if row.selected { "✓" } else { " " },.Fixed(26.0),.Fixed(26.0),if row.selected { accent } else { quiet },.Select { id })
-                        v.describe_switch(row.selected)
-                        v.col("file",ui.Box { gap: 3.0 }) { mut v =>
-                            v.label_styled(row.title,body)
-                            let info = match row.phase {
-                                .Ready => row.detail.clone()
-                                .Waiting => "Waiting"
-                                .Failed => "Couldn’t fit · retry or raise the limit"
-                                .Pending => "Queued"
-                                .Running => if s.tick % 3 == 0 { "Compressing ·" } else if s.tick % 3 == 1 { "Compressing ··" } else { "Compressing ···" }
-                            }
-                            v.label_styled(info, if row.phase == .Ready { good } else { soft })
-                        }
-                        v.on_click(.Select { id })
-                        if row.phase == .Ready { v.button_box("show","Finder",.Fixed(64.0),.Fixed(29.0),quiet,.Reveal { id }) }
-                        let pending = row.phase == .Pending || row.phase == .Running
-                        v.button_box("remove",if pending { "Cancel" } else { "×" },.Fixed(if pending { 69.0 } else { 30.0 }),.Fixed(29.0),quiet,.Remove { id })
-                    }
+            tool(mut v,"settings","slider.horizontal.3","Settings",p,.Settings)
+        }
+    }
+}
+
+fn empty(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let heading = v.style(face(16.0,true,p.ink))
+    let hint = v.style(face(12.0,false,p.muted))
+    let well = v.style(ui.Style {radius:14.0,bg:.Some(rgb(p.soft)),hover_bg:.Some(rgb(p.hover))})
+    v.col("well",ui.Box {style:well,h:.Fixed(145.0),gap:4.0,align:.Center,justify:.Center}) { mut v =>
+        v.on_click(.Choose)
+        v.describe(0u8,"Choose files")
+        let hover = v.hover_within(v.scope_id())
+        let lift = v.spring("lift",if hover { 1.0 } else { 0.0 },ui.motion.SETTLE)
+        v.stack("art",ui.Box {w:.Fixed(100.0),h:.Fixed(58.0)}) { mut v =>
+            v.canvas_static("ripples",ui.Size {w:100.0,h:58.0},|mut c| { ripples(mut c,lift) })
+            v.col("lift",ui.Box {w:.Fixed(100.0),h:.Fixed(58.0),align:.Center}) { mut v =>
+                v.spacer("offset",.Hug,.Fixed(4.0-4.0*lift))
+                if s.mark.is_none() {
+                    v.system_symbol("drop","drop.fill",53.0,41.0,1u8,.Color(rgb(p.button)))
+                } else {
+                    v.image("drop",ui.Size {w:53.0,h:53.0},s.mark)
                 }
             }
         }
-        v.row("footer",ui.Box { h: .Fixed(34.0), gap: 7.0, align: .Center }) { mut v =>
-            v.button_box("collect",if s.collect { "✓  Collect" } else { "Collect" },.Fixed(88.0),.Fixed(33.0),if s.collect { on } else { quiet },.Collect)
-            v.describe_switch(s.collect)
-            if s.collect {
-                v.button_box("replace",if s.replace { "✓  Copy back" } else { "Copy back" },.Fixed(106.0),.Fixed(33.0),if s.replace { on } else { quiet },.Replace)
-                v.describe_switch(s.replace)
-            }
-            v.spacer("space",.Fill,.Hug)
-            v.button_box("compact","Float",.Fixed(65.0),.Fixed(34.0),quiet,.Compact)
-            if n > 0 {
-                if ready > 0 {
-                    v.button_box("copy","Copy $ready",.Fixed(113.0),.Fixed(34.0),accent,.Copy)
-                } else if count == 0 {
-                    v.button_box("select-all","Select all",.Fixed(113.0),.Fixed(34.0),quiet,.All)
-                } else if !busy {
-                    v.button_box("go", if over { "Fit $count" } else { "Compress $count" },.Fixed(121.0),.Fixed(34.0),accent,.Compress)
-                }
-            }
+        v.label_styled("Drop images, video, audio or PDFs",heading)
+        v.label_styled(if s.note == "" { "Choose files or paste with ⌘V" } else { s.note },hint)
+    }
+}
+
+fn file_symbol(path: str) -> str {
+    for suffix in [".pdf",".mov",".mp4",".m4v",".webm",".mkv",".wav",".m4a",".mp3",".flac",".aiff",".aif",".aac",".caf"] {
+        if suffix.len() > path.len() { continue }
+        let start = path.len()-suffix.len()
+        let same = true
+        for i in 0..suffix.len() {
+            if std.text.ascii_lower(path.byte(start+i)) != suffix.byte(i) { same = false; break }
         }
-        let hint = if s.note != "" { s.note.clone() } else if ready > 0 { "Drag the drop to attach · Option-drag to move" } else if s.replace { "Replace unchanged clipboard copies when smaller" } else if s.collect { "New clipboard items arrive unchecked" } else { "Collect watches the clipboard · Esc floats the drop" }
-        v.label_styled(hint,soft)
+        if same {
+            if suffix == ".pdf" { return "doc.richtext.fill" }
+            if suffix == ".mov" || suffix == ".mp4" || suffix == ".m4v" || suffix == ".webm" || suffix == ".mkv" { return "play.rectangle.fill" }
+            return "waveform"
+        }
+    }
+    "photo.fill"
+}
+
+fn file_icon(mut v: ui.View<Msg>, row: Row) {
+    if !row.thumbnail.is_none() {
+        v.image("thumbnail",ui.Size { w:41.0,h:41.0 },row.thumbnail)
+        return
+    }
+    let symbol = file_symbol(row.path)
+    let tint = if symbol == "doc.richtext.fill" { 0xFF817Eu32 }
+        else if symbol == "play.rectangle.fill" { 0xB7A5FFu32 }
+        else if symbol == "waveform" { 0xFFBC6Bu32 } else { 0x71DABCu32 }
+    let plate = v.style(ui.Style { bg: .Some(rgb(tint).with_alpha(0.14)), radius:8.0, clip_children:true })
+    v.row("type",ui.Box { style:plate, w:.Fixed(41.0),h:.Fixed(41.0),align:.Center,justify:.Center }) { mut v =>
+        v.system_symbol("type-icon",symbol,26.0,19.0,1u8,.Color(rgb(tint)))
     }
 }
 
 fn size_label(bytes: u64) -> str {
     if bytes < 1000 { return "$bytes B" }
-    if bytes < 1000000 { return "${bytes / 1000} KB" }
+    if bytes < 1000000 { return "${(bytes+50) / 1000}.${((bytes+50) / 100) % 10} KB" }
     let value = (bytes + 5000) / 10000
     "${value / 100}.${(value / 10) % 10}${value % 10} MB"
+}
+
+fn detail(row: Row) -> str {
+    if row.before > row.bytes {
+        let pct = ((row.before-row.bytes)*100+row.before/2)/row.before
+        let saved = if pct == 0 { "<1%" } else if pct >= 100 { ">99%" } else { "−$pct%" }
+        return "${size_label(row.before)} → ${size_label(row.bytes)}   $saved"
+    }
+    if row.before == row.bytes { return "${size_label(row.bytes)} · Original kept" }
+    row.detail.clone()
+}
+
+fn file_row(mut v: ui.View<Msg>, row: Row, p: Palette, tick: u64) {
+    let id = row.id
+    let label = v.style(face(13.0,true,p.ink))
+    let hint = v.style(face(12.0,false,if row.phase == .Failed { p.accent } else { p.muted }))
+    let info = match row.phase {
+        .Ready => detail(row)
+        .Waiting => "Waiting"
+        .Failed => "Retry or raise the limit"
+        .Pending => "Queued"
+        .Running => if tick % 3 == 0 { "Compressing" } else if tick % 3 == 1 { "Compressing ·" } else { "Compressing ··" }
+    }
+    v.row_ix(id,ui.Box { h:.Fixed(65.0),align:.Center,gap:10.0 }.with_pad_xy(3.0,0.0)) { mut v =>
+        check(mut v,row.selected,row.title,.Select { id },p)
+        file_icon(mut v,row)
+        v.on_click(.Select { id })
+        v.col("file",ui.Box {gap:3.0,justify:.Center}) { mut v =>
+            v.on_click(.Select { id })
+            v.text_box("title",row.title,.Fill,.Fixed(17.0),label)
+            v.text_box("size",info,.Fill,.Fixed(16.0),hint)
+        }
+        v.row("actions",ui.Box { w:.Hug,align:.Center,gap:1.0 }) { mut v =>
+            if row.phase == .Ready {
+                tool(mut v,"copy","doc.on.doc","Copy file",p,.CopyOne { id })
+            }
+            tool(mut v,"more","ellipsis","File actions",p,.More { id })
+            if row.phase == .Pending || row.phase == .Running {
+                button(mut v,"cancel","Cancel",.Remove { id },p)
+            } else {
+                tool(mut v,"remove","xmark","Remove file",p,.Remove { id })
+            }
+        }
+    }
+}
+
+fn summary(s: State, count: u64, used: u64, ready: u64) -> str {
+    if s.note != "" { return s.note.clone() }
+    if count == 0 { return "${s.rows.len()} in tray  ·  Select to share" }
+    let cap = s.limit*1000000
+    if used > cap { return "${size_label(used)}  ·  ${size_label(used-cap)} over" }
+    if ready == count { return "$ready ready  ·  ${size_label(used)} of ${size_label(cap)}" }
+    if s.active != 0 { return "$ready of $count ready  ·  ${size_label(used)}" }
+    "$count selected  ·  $ready ready"
+}
+
+fn queue_view(mut v: ui.View<Msg>, s: State, p: Palette, stats: Selection) {
+    let count = stats.count
+    let used = stats.bytes
+    let over = used > s.limit*1000000
+    let label = v.style(face(13.0,true,if over { p.accent } else { p.ink }))
+    v.row("summary",ui.Box {gap:8.0,align:.Center,h:.Fixed(42.0)}.with_pad_xy(3.0,0.0)) { mut v =>
+        check(mut v,count == s.rows.len(),"Select all",.All,p)
+        v.text_box("info",summary(s,count,used,stats.ready),.Fill,.Fixed(18.0),label)
+        if s.active != 0 { button(mut v,"cancel-all","Cancel all",.Cancel,p) }
+        tool(mut v,"batch","ellipsis","Selection actions",p,.Batch)
+        tool(mut v,"clear","trash","Clear tray",p,.Clear)
+    }
+    let rows = if s.rows.len() > 5 { 5u64 } else { s.rows.len() }
+    v.scroll("files",ui.Box {h:.Fixed(rows.to_f32()*65.0),gap:0.0}) { mut v =>
+        for row in s.rows { file_row(mut v,row,p,if s.reduced { 0u64 } else { s.tick }) }
+    }
+    let track = v.style(ui.Style {bg:.Some(rgb(p.line)),radius:1.5,clip_children:true})
+    let fill = v.style(ui.Style {bg:.Some(rgb(if over || s.active != 0 { p.accent } else { p.good })),radius:1.5})
+    let span = v.width()-28.0
+    let target = if over { span } else { used.to_f32()*span/(s.limit*1000000).to_f32() }
+    let width = v.spring("used-width",target,ui.motion.SWIFT)
+    v.row("budget",ui.Box {style:track,h:.Fixed(3.0)}) { mut v =>
+        if width > 0.0 { v.rect("size",ui.Box {style:fill,w:.Fixed(width),h:.Fill}) }
+    }
+}
+
+fn footer(mut v: ui.View<Msg>, s: State, p: Palette, stats: Selection) {
+    let count = stats.count
+    let used = stats.bytes
+    let ready = stats.exportable
+    let soft = v.style(ui.Style {bg:.Some(rgb(p.soft)),radius:8.0})
+    let accent = v.style(face(13.0,true,p.accent))
+    let white = v.style(face(13.0,true,0xFFFFFFu32))
+    let primary = v.style(ui.Style {bg:.Some(rgb(p.button)),hover_bg:.Some(rgb(0xE32049u32)),radius:8.0})
+    v.row("footer",ui.Box {h:.Fixed(60.0),gap:6.0,align:.Center}) { mut v =>
+        toggle(mut v,"collect","Collect clipboard",s.collect,.Collect,p,false)
+        v.spacer("space",.Fill,.Hug)
+        if ready > 0 {
+            // AppKit overlays the drag source at this fixed trailing inset.
+            v.row("drag",ui.Box {style:soft,w:.Fixed(130.0),h:.Fixed(33.0),gap:5.0,align:.Center,justify:.Center}) { mut v =>
+                v.canvas_static("grip",ui.Size {w:12.0,h:16.0}, |mut c| {
+                    for i in 0..6u64 {
+                        let x = 3.0+(i%2).to_f32()*6.0
+                        let y = 3.0+(i/2).to_f32()*5.0
+                        c.line(point(x,y),point(x+0.1,y),ui.canvas.StrokeStyle {ink:rgb(p.accent),width:1.8,caps:ui.CAP_ROUND})
+                    }
+                })
+                v.label_styled("Drag $ready to chat",accent)
+            }
+            v.row("copy",ui.Box {style:primary,w:.Fixed(75.0),h:.Fixed(33.0),gap:5.0,align:.Center,justify:.Center}) { mut v =>
+                v.on_click(.Copy)
+                v.describe(0u8,"Copy selection")
+                v.system_symbol("copy-icon","doc.on.doc",18.0,14.0,2u8,.Color(rgb(0xFFFFFFu32)))
+                v.label_styled("Copy",white)
+            }
+        } else if count == 0 && s.rows.len() > 0 {
+            button(mut v,"all","Select all",.All,p)
+        } else if count > 0 && s.active == 0 {
+            button(mut v,"go",if used > s.limit*1000000 { "Fit to limit" } else { "Compress $count" },.Compress,p)
+        }
+    }
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let p = palette(s.dark)
+    let bg = v.style(ui.Style {bg:.Some(rgb(p.bg)),radius:21.0,border:.Some(rgb(p.line)),border_w:1.0,clip_children:true})
+    let edge = v.style(ui.Style {bg:.Some(rgb(p.line))})
+    v.key(.Char { ch: ',' },ui.Mods {cmd:true},.Settings)
+    v.key(.Char { ch: 'w' },ui.Mods {cmd:true},.Hide)
+    v.key(.Char { ch: 'm' },ui.Mods {cmd:true},.Compact)
+    if s.picker == .Closed { v.key(.Escape,ui.Mods {},if s.settings { .Settings } else { .Compact }) }
+    if !s.settings && s.picker == .Closed {
+        v.key(.Char { ch: 'v' },ui.Mods {cmd:true},.Paste)
+        v.key(.Char { ch: 'c' },ui.Mods {cmd:true},.Copy)
+        v.key(.Char { ch: 'o' },ui.Mods {cmd:true},.Choose)
+        v.key(.Char { ch: 'a' },ui.Mods {cmd:true},.All)
+        v.key(.Char { ch: '.' },ui.Mods {cmd:true},.Cancel)
+        v.key(.Enter,ui.Mods {},.Compress)
+    }
+    v.stack("tray",ui.Box {h:.Fill}) { mut v =>
+        tray(mut v,s,p,bg,edge)
+        if s.picker != .Closed { picker_panel(mut v,s,p) }
+    }
+}
+
+fn tray(mut v: ui.View<Msg>, s: State, p: Palette, bg: ui.StyleId, edge: ui.StyleId) {
+    v.col("root",ui.Box {h:.Fill,style:bg,gap:0.0}.with_pad_xy(14.0,0.0)) { mut v =>
+        header(mut v,s,p)
+        v.rect("edge",ui.Box {style:edge,h:.Fixed(1.0)})
+        options(mut v,s,p)
+        if s.settings {
+            let hint = v.style(face(12.0,false,p.muted))
+            v.col("clipboard",ui.Box {gap:7.0,h:.Fill}.with_pad_xy(0.0,10.0)) { mut v =>
+                toggle(mut v,"collection","Collect clipboard",s.collect,.Collect,p,true)
+                v.label_styled("Add copied media to the tray until you quit.",hint)
+                if s.collect {
+                    v.rect("line",ui.Box {style:edge,h:.Fixed(1.0)})
+                    toggle(mut v,"replace","Copy smaller results back",s.replace,.Replace,p,true)
+                    v.label_styled("Only replaces the last copy if the clipboard hasn’t changed.",hint)
+                }
+            }
+        } else {
+            let stats = selection(s)
+            if s.rows.len() == 0 { empty(mut v,s,p) } else { queue_view(mut v,s,p,stats) }
+            footer(mut v,s,p,stats)
+        }
+    }
 }

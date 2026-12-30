@@ -151,3 +151,162 @@ test "native queue uses one fd across clipboard and job transitions" {
     subscribe(s, mut sh, -1i32)
     assert sh.fd_len() == 0
 }
+
+test "file symbols work before previews arrive or when unavailable" {
+    assert file_symbol("Letter.PdF") == "doc.richtext.fill"
+    assert file_symbol("Test.mKv") == "play.rectangle.fill"
+    assert file_symbol("Track.FLAC") == "waveform"
+    assert file_symbol("photo.MOV.HEIC") == "photo.fill"
+}
+
+test "motion preference changes keep the tray and its message" {
+    let s = State { note:"Ready" }
+    enqueue(mut s,[fixture("a",1)],false)
+    consume(mut s,Event { kind:"motion",job:1,items:[],note:"" })
+    assert s.reduced && s.note == "Ready" && count_selected(s) == 1
+    consume(mut s,Event { kind:"motion",job:0,items:[],note:"" })
+    assert !s.reduced
+}
+
+test "the meter and sharing use the same byte boundary" {
+    let s = State {}
+    enqueue(mut s,[fixture("a",2000000),fixture("b",1)],false)
+    let _ = begin(mut s)
+    finish(mut s,Event { job:s.active, kind:"done", note:"", items:[fixture("a",2000000),fixture("b",1)] })
+    assert size_label(selected_size(s)-2000000) == "1 B"
+    assert share(s).len() == 0
+    s.rows[1].selected = false
+    assert size_label(selected_size(s)) == "2.00 MB"
+    assert share(s).len() == 1
+}
+
+test "settings freeze tray geometry even while more files arrive" {
+    let s = State {}
+    assert tray_height(s) == 304
+    enqueue(mut s,[fixture("a",1)],false)
+    assert tray_height(s) == 281
+    s.frozen_height = tray_height(s)
+    s.settings = true
+    enqueue(mut s,[fixture("b",1),fixture("c",1)],false)
+    assert tray_height(s) == 281
+    s.settings = false
+    assert tray_height(s) == 411
+    enqueue(mut s,[fixture("d",1),fixture("e",1),fixture("f",1)],false)
+    assert tray_height(s) == 541
+}
+
+struct Targets {
+    tray: State = State {}
+    hits: Vec<Msg> = []
+}
+
+fn click_target(mut t: Targets, x: i64, y: i64, expected: Msg) needs { ui.WindowHost } {
+    let r = ui.app.Runner.open_headless<u64, Msg>(.Scale1x)
+    defer r.close()
+    t.hits = []
+    for i in 0..4u64 {
+        r.wake_now()
+        let _ = r.next(mut t,
+            { state, mut sh => shell(state.tray,mut sh) },
+            { _win, state, mut v => draw(state.tray,mut v) },
+            { mut state, move msg, mut _cmds => state.hits.push(move msg) })
+        if i == 0 || i == 1 {
+            let kind = if i == 0 { 4u64 } else { 5u64 }
+            let _ = ui.WindowHost.post_event(r.window_handle(1u64),kind,0,x*16,y*16)
+        }
+    }
+    assert t.hits.len() == 1
+    assert t.hits[0] == expected
+}
+
+test "tray labels, padding and chevron activate the same controls" {
+    provide { ui.WindowHost } {
+        let t = Targets {}
+        click_target(mut t,385,76,.Quality)
+        click_target(mut t,430,76,.Quality)
+        click_target(mut t,357,68,.Quality)
+        click_target(mut t,302,76,.Limit)
+        click_target(mut t,430,27,.Settings)
+        click_target(mut t,345,27,.Paste)
+        click_target(mut t,30,76,.Auto)
+        click_target(mut t,118,76,.Auto)
+        click_target(mut t,35,127,.Choose)
+        click_target(mut t,229,154,.Choose)
+        click_target(mut t,75,272,.Collect)
+        enqueue(mut t.tray,[fixture("a.mov",481000)],false)
+        let _ = begin(mut t.tray)
+        finish(mut t.tray,Event {job:t.tray.active,kind:"done",items:[fixture("a.mov",481000)],note:""})
+        click_target(mut t,26,171,.Select {id:1})
+        click_target(mut t,369,171,.CopyOne {id:1})
+        click_target(mut t,398,171,.More {id:1})
+        click_target(mut t,427,171,.Remove {id:1})
+        click_target(mut t,406,237,.Copy)
+    }
+}
+
+test "selection totals match the actual handoff at every queue size" {
+    let s = State {}
+    for i in 0..64u64 {
+        s.rows.push(Row {id:i+1,batch:1,path:"a",title:"a",phase:.Ready,selected:true,bytes:40000,output:"b"})
+        let stats = selection(s)
+        assert stats.exportable == share(s).len()
+        assert stats.bytes == selected_size(s) && stats.count == count_selected(s)
+    }
+    s.limit = 5
+    assert selection(s).exportable == 64
+    s.rows[0].output = ""
+    assert selection(s).exportable == 0
+    s.rows[0].selected = false
+    assert selection(s).exportable == 63
+    s.rows[1].phase = .Running
+    assert selection(s).exportable == 0
+}
+
+fn send_picker(mut r: ui.app.Runner<u64,Msg>, mut s: State, kind: u64, x: i64, y: i64) needs { ui.WindowHost, Platform } {
+    if kind != 0 {
+        let scale = if kind == 7 { 1i64 } else { 16i64 }
+        let _ = ui.WindowHost.post_event(r.window_handle(1u64),kind,0,x*scale,y*scale)
+    }
+    for i in 0..2u64 {
+        r.wake_now()
+        let _ = r.next(mut s,shell,
+            { _win, state, mut v => draw(state,mut v) },
+            { mut state, move msg, mut _cmds => { assert picker_event(mut state,msg) } })
+    }
+}
+
+test "picker routing handles arrows, escape, click away and all nine budgets" {
+    provide { ui.WindowHost, Platform } {
+        let r = ui.app.Runner.open_headless<u64,Msg>(.Scale1x)
+        defer r.close()
+        let s = State { dark:true }
+        send_picker(mut r,mut s,0,0,0)
+        send_picker(mut r,mut s,4,428,76)
+        send_picker(mut r,mut s,5,428,76)
+        assert s.picker == .Quality
+        send_picker(mut r,mut s,7,63233,0)
+        assert s.cursor == 2
+        send_picker(mut r,mut s,7,27,0)
+        assert s.picker == .Closed && s.quality == "balanced"
+        send_picker(mut r,mut s,4,380,76)
+        send_picker(mut r,mut s,5,380,76)
+        send_picker(mut r,mut s,7,63232,0)
+        send_picker(mut r,mut s,7,13,0)
+        assert s.picker == .Closed && s.quality == "high"
+        send_picker(mut r,mut s,4,288,76)
+        send_picker(mut r,mut s,5,288,76)
+        assert s.picker == .Size
+        send_picker(mut r,mut s,4,36,205)
+        send_picker(mut r,mut s,5,36,205)
+        assert s.picker == .Closed && s.limit == 2
+        for i in 0..9u64 {
+            send_picker(mut r,mut s,4,288,76)
+            send_picker(mut r,mut s,5,288,76)
+            let x = 156i64+(i%3).to_i64()*67
+            let y = 116i64+(i/3).to_i64()*33
+            send_picker(mut r,mut s,4,x,y)
+            send_picker(mut r,mut s,5,x,y)
+            assert s.picker == .Closed && s.limit == SIZES[i]
+        }
+    }
+}

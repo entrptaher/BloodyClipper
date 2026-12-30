@@ -8,7 +8,7 @@ extern void BCShared(NSArray<NSString *> *paths);
 void BCInstallDrop(void);
 void BCCompact(void);
 void BCHide(void);
-void BCUpdateDrop(NSArray<NSString *> *readyPaths, NSInteger count, BOOL busy);
+void BCUpdateDrop(NSArray<NSString *> *readyPaths, NSInteger count, BOOL busy, BOOL showHandle);
 
 static NSColor *rose(void) {
     return [NSColor colorWithSRGBRed:0.93 green:0.055 blue:0.23 alpha:1];
@@ -45,6 +45,7 @@ static NSArray<NSPasteboardType> *dropTypes(void) {
 
 @interface BCDropView : NSView <NSDraggingSource>
 @property BOOL compact;
+@property BOOL exportHandle;
 @property BOOL activeDrop;
 @property BOOL busy;
 @property NSInteger count;
@@ -75,6 +76,7 @@ static NSArray<NSPasteboardType> *dropTypes(void) {
 @property(strong) BCReceiver *receiver;
 @property(strong) BCReceiver *bubbleReceiver;
 @property(strong) BCDropView *grip;
+@property(strong) BCDropView *handle;
 @property(strong) BCDropView *drop;
 @property(strong) NSStatusItem *status;
 @property BOOL hasPosition;
@@ -82,9 +84,18 @@ static NSArray<NSPasteboardType> *dropTypes(void) {
 - (void)mini:(id)sender;
 - (void)hide:(id)sender;
 - (void)install:(NSWindow *)window;
+- (void)installControls:(NSView *)root;
 @end
 
 static BCDropController *controller;
+NSView *BCTrayView(void) { return controller.tray.contentView; }
+
+@interface BCMoveArea : NSView
+@end
+@implementation BCMoveArea
+- (void)mouseDown:(NSEvent *)event { [self.window performWindowDragWithEvent:event]; }
+- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.openHandCursor]; }
+@end
 
 @implementation BCReceiver
 - (BOOL)respondsToSelector:(SEL)sel {
@@ -127,6 +138,47 @@ static BCDropController *controller;
     return YES;
 }
 @end
+
+// One vector master for the floating drop, header and Blood drop zone.
+static void paintDrop(void) {
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    [path moveToPoint:NSMakePoint(38,69)];
+    [path curveToPoint:NSMakePoint(14,32) controlPoint1:NSMakePoint(33,58) controlPoint2:NSMakePoint(14,47)];
+    [path curveToPoint:NSMakePoint(62,32) controlPoint1:NSMakePoint(14,0) controlPoint2:NSMakePoint(62,0)];
+    [path curveToPoint:NSMakePoint(38,69) controlPoint1:NSMakePoint(62,47) controlPoint2:NSMakePoint(43,58)];
+    NSColor *light = [NSColor colorWithSRGBRed:1 green:0.23 blue:0.33 alpha:1];
+    NSColor *dark = [NSColor colorWithSRGBRed:0.54 green:0.004 blue:0.085 alpha:1];
+    NSGradient *gloss = [[NSGradient alloc] initWithColors:@[light, rose(), dark, rose()]];
+    [gloss drawInBezierPath:path relativeCenterPosition:NSMakePoint(-0.4,0.22)];
+    [light setStroke];
+    [path stroke];
+    NSBezierPath *shine = [NSBezierPath bezierPath];
+    [shine moveToPoint:NSMakePoint(20,33)];
+    [shine curveToPoint:NSMakePoint(32,54) controlPoint1:NSMakePoint(21,40) controlPoint2:NSMakePoint(28,50)];
+    shine.lineWidth = 3.4;
+    shine.lineCapStyle = NSLineCapStyleRound;
+    [NSColor.whiteColor setStroke];
+    [shine stroke];
+}
+
+uint64_t bc_mark(uint8_t *rgba, uint64_t size) {
+    @autoreleasepool {
+        const size_t side = 152, length = side*side*4;
+        if (!rgba || size != length) return 0;
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef ctx = CGBitmapContextCreate(rgba,side,side,8,side*4,space,
+            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        CGColorSpaceRelease(space);
+        if (!ctx) return 0;
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:NO];
+        CGContextScaleCTM(ctx,2,2);
+        paintDrop();
+        [NSGraphicsContext restoreGraphicsState];
+        CGContextRelease(ctx);
+        return length;
+    }
+}
 
 @implementation BCDropView
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -194,6 +246,7 @@ static BCDropController *controller;
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (BOOL)mouseDownCanMoveWindow { return NO; }
 - (BOOL)accessibilityPerformPress {
+    if (self.exportHandle) return NO;
     if (self.compact) [controller show:self]; else BCCompact();
     return YES;
 }
@@ -203,7 +256,7 @@ static BCDropController *controller;
     self.offset = event.locationInWindow;
     self.downScreen = [self.window convertPointToScreen:self.offset];
     // Mouse-down freezes both the operation and the list of files.
-    self.held = (event.modifierFlags & NSEventModifierFlagOption) ? nil : self.ready;
+    self.held = (!self.exportHandle && (event.modifierFlags & NSEventModifierFlagOption)) ? nil : self.ready;
 }
 - (void)mouseDragged:(NSEvent *)event {
     if (!self.pressed) return;
@@ -218,6 +271,7 @@ static BCDropController *controller;
         session.draggingFormation = NSDraggingFormationPile;
         session.animatesToStartingPositionsOnCancelOrFail = YES;
     } else {
+        if (self.exportHandle) return;
         [self.window setFrameOrigin:NSMakePoint(mouse.x-self.offset.x,mouse.y-self.offset.y)];
     }
 }
@@ -238,31 +292,18 @@ static BCDropController *controller;
     if (operation == NSDragOperationCopy && sent.count) BCShared(sent);
     [self pulse];
 }
+- (void)resetCursorRects {
+    [self addCursorRect:self.bounds cursor:self.exportHandle || self.ready.count ? NSCursor.openHandCursor : NSCursor.pointingHandCursor];
+}
 - (void)drawRect:(NSRect)dirty {
+    if (self.exportHandle) return;
     [NSGraphicsContext saveGraphicsState];
     NSAffineTransform *scale = [NSAffineTransform transform];
     CGFloat factor = MIN(NSWidth(self.bounds), NSHeight(self.bounds)) / 76.0;
     [scale translateXBy:NSMidX(self.bounds)-38*factor yBy:NSMidY(self.bounds)-38*factor];
     [scale scaleBy:factor];
     [scale concat];
-    NSBezierPath *path = [NSBezierPath bezierPath];
-    [path moveToPoint:NSMakePoint(38,69)];
-    [path curveToPoint:NSMakePoint(14,32) controlPoint1:NSMakePoint(33,58) controlPoint2:NSMakePoint(14,47)];
-    [path curveToPoint:NSMakePoint(62,32) controlPoint1:NSMakePoint(14,0) controlPoint2:NSMakePoint(62,0)];
-    [path curveToPoint:NSMakePoint(38,69) controlPoint1:NSMakePoint(62,47) controlPoint2:NSMakePoint(43,58)];
-    NSColor *light = [NSColor colorWithSRGBRed:1 green:0.23 blue:0.33 alpha:1];
-    NSColor *dark = [NSColor colorWithSRGBRed:0.54 green:0.004 blue:0.085 alpha:1];
-    NSGradient *gloss = [[NSGradient alloc] initWithColors:@[light, rose(), dark, rose()]];
-    [gloss drawInBezierPath:path relativeCenterPosition:NSMakePoint(-0.4,0.22)];
-    [light setStroke];
-    [path stroke];
-    NSBezierPath *shine = [NSBezierPath bezierPath];
-    [shine moveToPoint:NSMakePoint(20,33)];
-    [shine curveToPoint:NSMakePoint(32,54) controlPoint1:NSMakePoint(21,40) controlPoint2:NSMakePoint(28,50)];
-    shine.lineWidth = 3.4;
-    shine.lineCapStyle = NSLineCapStyleRound;
-    [NSColor.whiteColor setStroke];
-    [shine stroke];
+    paintDrop();
     if (self.activeDrop || self.ready.count) {
         NSBezierPath *mark = [NSBezierPath bezierPath];
         if (self.activeDrop) {
@@ -283,7 +324,7 @@ static BCDropController *controller;
         [NSColor.whiteColor setFill]; [badge fill];
         [rose() setStroke]; badge.lineWidth = 1.5; [badge stroke];
         NSDictionary *attr = @{ NSFontAttributeName:[NSFont boldSystemFontOfSize:self.count>99 ? 11 : 14],
-                                NSForegroundColorAttributeName:dark };
+                                NSForegroundColorAttributeName:rose() };
         NSSize size = [label sizeWithAttributes:attr];
         [label drawAtPoint:NSMakePoint(61-size.width/2,60-size.height/2) withAttributes:attr];
     }
@@ -345,14 +386,55 @@ static NSPoint fit(NSPoint origin, NSSize size, NSRect usable) {
     [self.grip refresh];
     [self.drop refresh];
 }
+- (void)installControls:(NSView *)root {
+    // The Blood panel has no title bar. Keep real AppKit buttons on the
+    // same 27 pt centerline as the tray title, plus, paste and settings.
+    NSWindowStyleMask mask = NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable;
+    NSButton *red = [NSWindow standardWindowButton:NSWindowCloseButton forStyleMask:mask];
+    NSButton *yellow = [NSWindow standardWindowButton:NSWindowMiniaturizeButton forStyleMask:mask];
+    CGFloat center = root.flipped ? 27 : NSHeight(root.bounds)-27;
+    NSAutoresizingMaskOptions pin = NSViewMaxXMargin | (root.flipped ? NSViewMaxYMargin : NSViewMinYMargin);
+    CGFloat x = 26;
+    for (NSButton *button in @[red,yellow]) {
+        [button setFrameOrigin:NSMakePoint(x-NSWidth(button.frame)/2,center-NSHeight(button.frame)/2)];
+        button.autoresizingMask = pin;
+        button.enabled = YES;
+        [root addSubview:button positioned:NSWindowAbove relativeTo:nil];
+        x += 23;
+    }
+    BCMoveArea *title = [[BCMoveArea alloc] initWithFrame:NSMakeRect(97,center-24,197,48)];
+    title.autoresizingMask = pin;
+    [root addSubview:title positioned:NSWindowAbove relativeTo:nil];
+    self.grip = [[BCDropView alloc] initWithFrame:NSMakeRect(65,center-15,28,30)];
+    self.grip.autoresizingMask = pin;
+    // Blood draws the footer. This transparent sibling handles only native
+    // file drags. It follows the bottom edge as the list grows and shrinks.
+    self.handle = [[BCDropView alloc] initWithFrame:NSMakeRect(233,root.flipped ? NSHeight(root.bounds)-60.5 : 27.5,130,33)];
+    self.handle.autoresizingMask = NSViewMaxXMargin | (root.flipped ? NSViewMinYMargin : NSViewMaxYMargin);
+    self.handle.exportHandle = YES;
+    self.handle.hidden = YES;
+    self.handle.toolTip = @"Drag the selected files to another app";
+    self.handle.accessibilityLabel = self.handle.toolTip;
+    [root addSubview:self.handle positioned:NSWindowAbove relativeTo:nil];
+    [root addSubview:self.grip positioned:NSWindowAbove relativeTo:nil];
+    yellow.target = self;
+    yellow.action = @selector(mini:);
+    yellow.toolTip = @"Collapse to floating drop";
+    red.target = self;
+    red.action = @selector(hide:);
+    red.toolTip = @"Hide to menu bar";
+}
 - (void)install:(NSWindow *)window {
     self.tray = window;
     NSView *root = window.contentView;
-    [window standardWindowButton:NSWindowZoomButton].hidden = YES;
-    window.collectionBehavior = (window.collectionBehavior & ~NSWindowCollectionBehaviorFullScreenPrimary) | NSWindowCollectionBehaviorFullScreenNone;
-    self.grip = [[BCDropView alloc] initWithFrame:NSMakeRect(82,root.flipped ? 18 : NSHeight(root.bounds)-48,34,30)];
-    self.grip.autoresizingMask = NSViewMaxXMargin | (root.flipped ? NSViewMaxYMargin : NSViewMinYMargin);
-    [root addSubview:self.grip positioned:NSWindowAbove relativeTo:nil];
+    window.backgroundColor = NSColor.clearColor;
+    window.opaque = NO;
+    window.hasShadow = YES;
+    window.hidesOnDeactivate = NO;
+    root.wantsLayer = YES;
+    root.layer.cornerRadius = 21;
+    root.layer.masksToBounds = YES;
+    [self installControls:root];
     self.receiver = [BCReceiver new];
     self.receiver.downstream = window.delegate;
     self.receiver.icon = self.grip;
@@ -362,20 +444,12 @@ static NSPoint fit(NSPoint origin, NSSize size, NSRect usable) {
     outline.frame = root.bounds;
     outline.autoresizingMask = kCALayerWidthSizable|kCALayerHeightSizable;
     outline.borderWidth = 3;
-    outline.cornerRadius = 10;
+    outline.cornerRadius = 21;
     outline.zPosition = 500;
     outline.borderColor = rose().CGColor;
     outline.hidden = YES;
     [root.layer addSublayer:outline];
     self.receiver.outline = outline;
-    NSButton *yellow = [window standardWindowButton:NSWindowMiniaturizeButton];
-    yellow.target = self;
-    yellow.action = @selector(mini:);
-    yellow.toolTip = @"Collapse to floating drop";
-    NSButton *red = [window standardWindowButton:NSWindowCloseButton];
-    red.target = self;
-    red.action = @selector(hide:);
-    red.toolTip = @"Hide to menu bar";
     for (NSMenuItem *item in NSApp.windowsMenu.itemArray) {
         if (item.action == @selector(performMiniaturize:)) {
             item.target = self;
@@ -434,10 +508,12 @@ void BCInstallDrop(void) {
 }
 void BCCompact(void) { [controller mini:nil]; }
 void BCHide(void) { [controller hide:nil]; }
-void BCUpdateDrop(NSArray<NSString *> *readyPaths, NSInteger count, BOOL busy) {
+void BCUpdateDrop(NSArray<NSString *> *readyPaths, NSInteger count, BOOL busy, BOOL showHandle) {
     if (!controller.tray) return;
+    controller.handle.hidden = !readyPaths.count || !showHandle;
     if (controller.drop.count == count && controller.drop.busy == busy &&
         [controller.drop.ready isEqualToArray:readyPaths]) return;
+    controller.handle.ready = readyPaths;
     BOOL incoming = count > controller.drop.count;
     for (BCDropView *view in @[controller.drop,controller.grip]) {
         view.ready = readyPaths;

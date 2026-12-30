@@ -4,9 +4,9 @@ Package {
     ffi: Ffi {
         symbols: ["bc_*"]
         macos: Link {
-            c_sources: ["macos/Bridge.m", "macos/Clipboard.m", "macos/Drop.m", "macos/Worker.m"]
+            c_sources: ["macos/Bridge.m", "macos/Clipboard.m", "macos/Drop.m", "macos/Worker.m", "macos/Thumbnails.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "Foundation", "QuartzCore", "ImageIO", "UniformTypeIdentifiers"]
+            frameworks: ["AppKit", "Foundation", "QuartzCore", "ImageIO", "UniformTypeIdentifiers", "AVFoundation", "CoreMedia", "CoreGraphics"]
         }
     }
     deps: [

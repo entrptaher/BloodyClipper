@@ -1,0 +1,112 @@
+namespace bloodyclipper
+
+const SIZES: [u64;9] = [1,2,5,8,10,20,25,50,100]
+const QUALITIES: [str;3] = ["high","balanced","small"]
+const TITLES: [str;3] = ["High quality","Balanced","Smaller"]
+
+fn selected_index(s: State) -> u64 {
+    if s.picker == .Size {
+        for i in 0..SIZES.len() { if SIZES[i] == s.limit { return i } }
+    } else {
+        for i in 0..QUALITIES.len() { if QUALITIES[i] == s.quality { return i } }
+    }
+    1
+}
+
+// Keep selection independent of keyboard focus until the user commits.
+fn picker_event(mut s: State, msg: Msg) -> bool needs { Platform } {
+    if msg == .Quality || msg == .Limit {
+        let next: Picker = if msg == .Quality { .Quality } else { .Size }
+        s.picker = if s.picker == next { .Closed } else { next }
+        s.cursor = selected_index(s)
+        s.navigating = false
+        return true
+    }
+    let n = if s.picker == .Size { SIZES.len() } else { QUALITIES.len() }
+    if msg is .Move { step } {
+        s.cursor = (s.cursor+step)%n
+        s.navigating = true
+        return true
+    }
+    if msg is .Pick { index } {
+        if index >= n || s.picker == .Closed { return true }
+        if index != selected_index(s) {
+            if s.picker == .Size {
+                s.limit = SIZES[index]
+                Platform.save_setting(s.limit,"")
+                s.note = ""
+            } else {
+                s.quality = QUALITIES[index].clone()
+                Platform.save_setting(0,s.quality)
+                s.note = if selection(s).exportable > 0 { "Press Return to recompress the selection" } else { "" }
+            }
+            s.picker = .Closed
+            update_drop(s)
+        }
+    }
+    s.picker = .Closed
+    msg == .Dismiss || msg is .Pick { .. }
+}
+
+fn choice(mut v: ui.View<Msg>, p: Palette, i: u64, label: str, checked: bool, focus: bool, grid: bool) {
+    let bg = if focus { p.hover } else if checked { p.soft } else { p.bg }
+    let ink = if checked { p.accent } else { p.ink }
+    let tile = v.style(ui.Style { bg:.Some(rgb(bg)),hover_bg:.Some(rgb(p.hover)),pressed_bg:.Some(rgb(p.line)),radius:7.0 })
+    let text = v.style(face(12.5,checked,ink))
+    v.row_ix(i,ui.Box {style:tile,w:if grid { .Fixed(65.0) } else { .Fill },h:.Fixed(31.0),
+        align:.Center,justify:if grid { .Center } else { .Start },gap:6.0}.with_pad_xy(if grid { 0.0 } else { 9.0 },0.0)) { mut v =>
+        v.on_click(.Pick { index:i })
+        v.describe(if checked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE },label)
+        if !grid {
+            if checked { v.system_symbol("selected","checkmark",15.0,12.0,2u8,.Color(rgb(p.accent))) }
+            else { v.spacer("left",.Fixed(15.0),.Hug) }
+        }
+        v.label_styled(label,text)
+    }
+}
+
+// Blood UI's overlay stack and input barrier keep the tray stationary.
+// All nine budgets fit even at the one-file height.
+fn picker_panel(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let grid = s.picker == .Size
+    let sel = selected_index(s)
+    let shield = v.style(ui.Style {overlay:true,blocks_input:true})
+    let surface = v.style(ui.Style {overlay:true,blocks_input:true,bg:.Some(rgb(p.bg)),radius:12.0,
+        border_w:1.0,border:.Some(rgb(p.line)),shadow_alpha:0.2,shadow_blur:14.0,shadow_dy:5.0,pad:ui.Insets.all(5.0)})
+    v.stack("picker",ui.Box {style:shield,w:.Fill,h:.Fill}) { mut v =>
+        v.key(.Escape,ui.Mods {},.Dismiss)
+        v.key(.Enter,ui.Mods {},.Pick { index:s.cursor })
+        v.key(.Down,ui.Mods {},.Move {step:if grid { 3 } else { 1 }})
+        v.key(.Up,ui.Mods {},.Move {step:if grid { 6 } else { 2 }})
+        if grid {
+            v.key(.Left,ui.Mods {},.Move {step:8})
+            v.key(.Right,ui.Mods {},.Move {step:1})
+        }
+        v.rect("outside",ui.Box {w:.Fill,h:.Fill})
+        v.on_click(.Dismiss)
+        v.decorative()
+        v.col("frame",ui.Box {w:.Fill,h:.Fill}) { mut v =>
+            v.spacer("anchor",.Hug,.Fixed(95.0))
+            v.row("align",ui.Box {h:.Hug}) { mut v =>
+                v.spacer("left",.Fill,.Hug)
+                v.col("menu",ui.Box {style:surface,gap:2.0,w:.Fixed(if grid { 209.0 } else { 148.0 }),h:.Hug}) { mut v =>
+                    if grid {
+                        for r in 0..3u64 {
+                            v.row_ix(r,ui.Box {gap:2.0,h:.Fixed(31.0)}) { mut v =>
+                                for c in 0..3u64 {
+                                    let i = r*3+c
+                                    choice(mut v,p,i,"${SIZES[i]} MB",sel == i,s.navigating && s.cursor == i,true)
+                                }
+                            }
+                        }
+                    } else {
+                        for i in 0..3u64 {
+                            choice(mut v,p,i,TITLES[i],sel == i,s.navigating && s.cursor == i,false)
+                        }
+                    }
+                }
+                v.spacer("right",.Fixed(if grid { quality_width(s).to_f32()+20.0 } else { 14.0 }),.Hug)
+            }
+        }
+    }
+}

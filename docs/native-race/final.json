@@ -1,0 +1,170 @@
+{
+  "machine": "Mac16,10",
+  "macOS": "27.2.1",
+  "cap": 2000000,
+  "quality": "balanced",
+  "inputs": {
+    "Book.pdf": {
+      "bytes": 2352504,
+      "sha256": "d7704fdc365b499a2fa5013753db0f0fccec9b2ed3e689c0fd3719d78cf7df46"
+    },
+    "Recording.mov": {
+      "bytes": 9118489,
+      "sha256": "254fddf2cc39a9deb3323904a54b56defebc47fa05f81c8ef9e20e981911da36"
+    },
+    "Photo.jpg": {
+      "bytes": 1038753,
+      "sha256": "7640b4419b6ff95e0ed622365e84d4d6fb720c6146d7645da7251754653d753d"
+    }
+  },
+  "order": "one warm-up per app then alternating AB and BA, copied inputs in fresh directories; startup through exit",
+  "apps": {
+    "RustyClipper": {
+      "version": "0.1.0",
+      "build": "12",
+      "bundle_bytes": 13740873,
+      "executables": {
+        "rustyclipper": "a5c84fc0735bc4b7e137ce3458d3f0ad4fc44682ac2e86560a66b3cf22bfc177",
+        "MediaWorker": "79e9fca466ecaf9777de36bc15e6f8d30259d6125d86f65b71d50771076b0387"
+      }
+    },
+    "BloodyClipper": {
+      "version": "0.5.0",
+      "build": "5",
+      "bundle_bytes": 4283505,
+      "executables": {
+        "rustyclipper": "ad1ffd0a0a636b1443234018199b656a769520be386e5344c6537517d7e86fd0",
+        "BloodyClipper": "3778650123144e0d5ed78fd7348d4ec2733008da755f81147410edbb0050016a",
+        "MediaWorker": "79e9fca466ecaf9777de36bc15e6f8d30259d6125d86f65b71d50771076b0387"
+      }
+    }
+  },
+  "tests": {
+    "mixed": {
+      "times_ms": {
+        "RustyClipper": [
+          959.071,
+          949.885,
+          984.617,
+          949.25,
+          965.466,
+          946.036
+        ],
+        "BloodyClipper": [
+          934.059,
+          927.858,
+          929.032,
+          924.275,
+          948.071,
+          941.777
+        ]
+      },
+      "warmup_ms": {
+        "RustyClipper": 1410.595,
+        "BloodyClipper": 1059.832
+      },
+      "outputs": {
+        "RustyClipper": {
+          "Book.small.pdf": {
+            "bytes": 594295,
+            "content_digest": [
+              "b678d93e1364c57e3b7842b76f1e5e45f8839402f9508308fde33ec1cf98a4c2",
+              "b4796420f7d17b387342c1f316f5189540f52363e2766ac693579aa9502abccd"
+            ]
+          },
+          "Photo.small.jpg": {
+            "bytes": 495767,
+            "content_digest": "2c25084f601b2c7c19f91451e84c5fd2e74fb10c7fa481082cffb18bf98cc4cb"
+          },
+          "Recording.small.mp4": {
+            "bytes": 565006,
+            "content_digest": "5a175823d4cd158dce007f128ee5906402daabf3de5587e4284afe8a0e08d960"
+          }
+        },
+        "BloodyClipper": {
+          "Book.small.pdf": {
+            "bytes": 594295,
+            "content_digest": [
+              "b678d93e1364c57e3b7842b76f1e5e45f8839402f9508308fde33ec1cf98a4c2",
+              "b4796420f7d17b387342c1f316f5189540f52363e2766ac693579aa9502abccd"
+            ]
+          },
+          "Photo.small.jpg": {
+            "bytes": 495767,
+            "content_digest": "2c25084f601b2c7c19f91451e84c5fd2e74fb10c7fa481082cffb18bf98cc4cb"
+          },
+          "Recording.small.mp4": {
+            "bytes": 565006,
+            "content_digest": "5a175823d4cd158dce007f128ee5906402daabf3de5587e4284afe8a0e08d960"
+          }
+        }
+      },
+      "content_matches": true,
+      "median_ms": {
+        "RustyClipper": 954.4780000000001,
+        "BloodyClipper": 931.5455
+      },
+      "blood_faster_pairs": 6
+    },
+    "three_photos": {
+      "times_ms": {
+        "RustyClipper": [
+          85.426,
+          86.082,
+          85.355,
+          84.265,
+          85.509,
+          84.608
+        ],
+        "BloodyClipper": [
+          69.923,
+          69.7,
+          69.808,
+          70.767,
+          69.733,
+          69.477
+        ]
+      },
+      "warmup_ms": {
+        "RustyClipper": 88.122,
+        "BloodyClipper": 71.345
+      },
+      "outputs": {
+        "RustyClipper": {
+          "0-Photo.small.jpg": {
+            "bytes": 495767,
+            "content_digest": "2c25084f601b2c7c19f91451e84c5fd2e74fb10c7fa481082cffb18bf98cc4cb"
+          },
+          "1-Photo.small.jpg": {
+            "bytes": 495767,
+            "content_digest": "2c25084f601b2c7c19f91451e84c5fd2e74fb10c7fa481082cffb18bf98cc4cb"
+          },
+          "2-Photo.small.jpg": {
+            "bytes": 495767,
+            "content_digest": "2c25084f601b2c7c19f91451e84c5fd2e74fb10c7fa481082cffb18bf98cc4cb"
+          }
+        },
+        "BloodyClipper": {
+          "0-Photo.small.jpg": {
+            "bytes": 495767,
+            "content_digest": "2c25084f601b2c7c19f91451e84c5fd2e74fb10c7fa481082cffb18bf98cc4cb"
+          },
+          "1-Photo.small.jpg": {
+            "bytes": 495767,
+            "content_digest": "2c25084f601b2c7c19f91451e84c5fd2e74fb10c7fa481082cffb18bf98cc4cb"
+          },
+          "2-Photo.small.jpg": {
+            "bytes": 495767,
+            "content_digest": "2c25084f601b2c7c19f91451e84c5fd2e74fb10c7fa481082cffb18bf98cc4cb"
+          }
+        }
+      },
+      "content_matches": true,
+      "median_ms": {
+        "RustyClipper": 85.3905,
+        "BloodyClipper": 69.7705
+      },
+      "blood_faster_pairs": 6
+    }
+  }
+}

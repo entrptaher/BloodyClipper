@@ -1,0 +1,41 @@
+namespace probe
+
+@derive(Eq,Copy)
+enum Phase { Waiting, Ready }
+struct Row { selected: bool, phase: Phase, bytes: u64 }
+struct State { rows: Vec<Row> = [] }
+
+// INSERT_QUEUE_METHODS
+
+@export("total")
+pub fn total(a:u32,b:u32,c:u32,mask:u32,ready:u32) -> u64 {
+    let s = State {}
+    let sizes = [a,b,c]
+    for i in 0..3u64 {
+        let bit = 1u32 << i.to_u32()
+        s.rows.push(Row {
+            selected:(mask & bit)!=0, phase:if (ready & bit)!=0 { .Ready } else { .Waiting },
+            bytes:sizes[i].to_u64()
+        })
+    }
+    selected_size(s)
+}
+
+@export("scan")
+pub fn scan(seed:u32,n:u32) -> u64 {
+    let s = State {}
+    let sizes = [594295u64,565006u64,495767u64]
+    for i in 0..64u64 {
+        s.rows.push(Row {
+            selected:true, phase:if i%8 != 0 { .Ready } else { .Waiting },
+            bytes:sizes[i%3]
+        })
+    }
+    let sum = 0u64
+    for step in 0..n {
+        let index = ((seed + step*17)%64).to_u64()
+        s.rows[index].selected = !s.rows[index].selected
+        sum += selected_size(s)
+    }
+    sum
+}

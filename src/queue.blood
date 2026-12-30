@@ -10,12 +10,26 @@ struct Row {
     title: str
     phase: Phase
     selected: bool
+    thumbnail: ui.ImageId = ui.ImageId.none()
+    before: u64 = 0
     output: str = ""
     bytes: u64 = 0
     detail: str = ""
 }
 
+@derive(Eq, Copy)
+enum Picker { Closed, Quality, Size }
+
 struct State {
+    picker: Picker = .Closed
+    cursor: u64 = 0
+    navigating: bool = false
+    dark: bool = false
+    settings: bool = false
+    frozen_height: u64 = 304
+    reduced: bool = false
+    mark: ui.ImageId = ui.ImageId.none()
+    preview_host: u64 = 0
     rows: Vec<Row> = []
     serial: u64 = 0
     active: u64 = 0
@@ -47,6 +61,34 @@ fn enqueue(mut s: State, items: Vec<Entry>, background: bool) {
             selected: !background
         })
     }
+}
+
+// Rendering and hovering should never allocate a list of file paths.
+@derive(Copy)
+struct Selection {
+    count: u64 = 0
+    ready: u64 = 0
+    bytes: u64 = 0
+    exportable: u64 = 0
+}
+
+@budget(max_heap_allocs: 0)
+fn selection(s: State) -> Selection {
+    let info = Selection {}
+    let valid = true
+    for row in s.rows {
+        if !row.selected { continue }
+        info.count += 1
+        if row.phase == .Ready {
+            info.ready += 1
+            info.bytes += row.bytes
+            if row.output == "" { valid = false }
+        }
+    }
+    if valid && info.ready == info.count && info.bytes <= s.limit * 1000000 {
+        info.exportable = info.ready
+    }
+    info
 }
 
 fn count_selected(s: State) -> u64 {
@@ -144,6 +186,7 @@ fn finish(mut s: State, e: Event) {
             s.rows[i].output = e.items[j].result.clone()
             s.rows[i].detail = e.items[j].detail.clone()
             s.rows[i].bytes = e.items[j].bytes
+            s.rows[i].before = e.items[j].before
             s.before += e.items[j].before
             j += 1
         }

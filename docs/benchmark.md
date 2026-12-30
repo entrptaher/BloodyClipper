@@ -1,4 +1,6 @@
-# BloodyClipper vs. RustyClipper
+# Earlier comparison of BloodyClipper and RustyClipper
+
+[See the 0.5.0 comparison](native-race/README.md) for the current tray.
 
 **BloodyClipper used 69.20% fewer app bytes. Both apps produced a 1.66 MB batch.** These figures are from the signed Apple silicon builds on 30 December 2026.
 

@@ -2,14 +2,16 @@ namespace bloodyclipper
 
 @derive(Copy, Eq)
 enum Msg {
-    Choose, Paste, Compress, Copy, Clear, Limit, Quality, All, Pulse, Cancel,
-    Compact, Auto, Collect, Replace, Select { id: u64 }, Reveal { id: u64 }, Remove { id: u64 }
+    Dismiss, Move { step: u64 }, Pick { index: u64 }, Choose, Paste, Compress, Copy, Clear, Limit, Quality, All, Pulse, Cancel,
+    Settings, Batch, CopyOne { id: u64 }, More { id: u64 }, Hide, Compact, Auto, Collect, Replace, Select { id: u64 }, Remove { id: u64 }
 }
 
 fn update_drop(s: State) needs { Platform } {
     let files = share(s)
     let count = count_selected(s)
-    let _ = action(SYNC, files, if count == 0 { s.rows.len() } else { count }, s.active != 0)
+    let payload = encode_paths(files)
+    Platform.sync_drop(payload.view_of(),if count == 0 { s.rows.len() } else { count },
+        if s.active != 0 { 1u32 } else { 0u32 },if s.settings { 0u32 } else { 1u32 })
 }
 
 fn pump(mut s: State) needs { Platform, std.sys.Process, std.sys.Env } {
@@ -30,10 +32,12 @@ fn consume(mut s: State, e: Event) {
         finish(mut s, e)
         return
     }
+    if e.kind == "appearance" { s.dark = e.job != 0; return }
+    if e.kind == "motion" { s.reduced = e.job != 0; return }
     if e.kind == "limit" { s.limit = e.job; return }
     if e.kind == "quality" {
         s.quality = e.note.clone()
-        if share(s).len() > 0 { s.note = "Press Return to recompress the selection" }
+        if selection(s).exportable > 0 { s.note = "Press Return to recompress the selection" }
         return
     }
     if e.kind == "manual" { s.automatic = false; return }
@@ -50,22 +54,93 @@ fn consume(mut s: State, e: Event) {
     }
 }
 
-fn on(mut s: State, move msg: Msg) needs { ui.desktop.Host, Platform, std.sys.Process, std.sys.Env } {
+fn release_thumbnail(host: u64, row: Row) needs { Platform, ui.WindowHost } {
+    if host == 0 { return }
+    Platform.cancel_thumbnail(row.id)
+    if !row.thumbnail.is_none() {
+        let _ = ui.WindowHost.release_image(host, row.thumbnail.raw.to_u64())
+    }
+}
+
+fn receive_thumbnail(mut s: State, row_id: u64) needs { Platform, ui.WindowHost } {
+    if s.preview_host == 0 { return }
+    for i in 0..s.rows.len() {
+        if s.rows[i].id != row_id { continue }
+        let side = 96u64
+        let n = side * side * 4
+        let pixels = std.bytes.Bytes.zeroed(n)
+        let dst: [u8] = pixels.slice_mut(0, n)
+        if Platform.take_thumbnail(row_id, mut dst) == n {
+            let image = ui.WindowHost.image(s.preview_host, s.rows[i].thumbnail.raw.to_u64(), pixels.view_of(), side, side)
+            if image != 0 { s.rows[i].thumbnail = ui.ImageId { raw: image.to_u32() } }
+        }
+        return
+    }
+    Platform.cancel_thumbnail(row_id)
+}
+
+// Only a mounted desktop session requests previews. CLI and pure queue tests
+// retain the same synchronous state machine, with no thumbnail I/O.
+fn desktop_event(mut s: State, e: Event) needs { Platform, ui.WindowHost } {
+    if e.kind == "thumbnail" {
+        receive_thumbnail(mut s, e.job)
+        return
+    }
+    let first = s.rows.len()
+    consume(mut s, e)
+    if s.preview_host != 0 {
+        for i in first..s.rows.len() {
+            Platform.request_thumbnail(s.rows[i].id, s.rows[i].path)
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg) needs { ui.desktop.Host, Platform, ui.WindowHost, std.sys.Process, std.sys.Env } {
     if msg == .Pulse {
         let changed = false
         while poll() is .Some(event) {
-            consume(mut s, event)
-            changed = true
+            desktop_event(mut s, event)
+            if event.kind != "thumbnail" { changed = true }
         }
         if changed {
             pump(mut s)
-        } else if s.active != 0 {
+        } else if s.active != 0 && !s.reduced {
             s.tick += 1
         }
         return
     }
+    if picker_event(mut s,msg) { return }
     s.note = ""
     match msg {
+        .Quality | .Limit | .Pick { .. } | .Move { .. } | .Dismiss => {}
+        .Settings => {
+            if !s.settings { s.frozen_height = tray_height(s) }
+            s.settings = !s.settings
+        }
+        .CopyOne { id } => {
+            for row in s.rows {
+                if row.id == id && row.phase == .Ready {
+                    s.note = if action(COPY,[row.output.clone()],0,false) { "Copied to clipboard" } else { "Couldn’t copy file" }
+                }
+            }
+        }
+        .More { id } => {
+            for row in s.rows {
+                if row.id != id { continue }
+                let choice = Platform.menu(1u32,48,0,if row.phase == .Ready { 1u32 } else { 0u32 })
+                if choice == 1 { let _ = try ui.desktop.reveal_file(row.output) }
+                if choice == 2 { let _ = try ui.desktop.reveal_file(row.path) }
+                if choice == 3 { let _ = action(COPY,[row.path.clone()],0,false) }
+            }
+        }
+        .Batch => {
+            let choice = Platform.menu(2u32,53,133,if s.active == 0 && count_selected(s) > 0 { 1u32 } else { 0u32 })
+            if choice == 1 || choice == 2 {
+                for i in 0..s.rows.len() { s.rows[i].selected = choice == 1 }
+            }
+            if choice == 3 { schedule(mut s) }
+            if choice == 4 { let _ = action(COMPACT, [], 0, false) }
+        }
         .Choose => {
             try {
                 let paths = ui.desktop.open_files(ui.desktop.OpenFileOptions { allows_multiple: true })?
@@ -73,6 +148,7 @@ fn on(mut s: State, move msg: Msg) needs { ui.desktop.Host, Platform, std.sys.Pr
             } catch { _ => s.note = "Couldn’t open the file picker" }
         }
         .Paste => { let _ = action(PASTE, [], 0, false) }
+        .Hide => { let _ = action(HIDE, [], 0, false) }
         .Compact => { let _ = action(COMPACT, [], 0, false) }
         .Compress => {
             if s.active == 0 { schedule(mut s) }
@@ -86,14 +162,13 @@ fn on(mut s: State, move msg: Msg) needs { ui.desktop.Host, Platform, std.sys.Pr
         .Clear => {
             let _ = action(CANCEL, [], 0, false)
             s.active = 0
+            for row in s.rows { release_thumbnail(s.preview_host, row) }
             s.rows = []
         }
         .Cancel => {
             let _ = action(CANCEL, [], 0, false)
             cancel_all(mut s)
         }
-        .Limit => { let _ = action(LIMIT_MENU, [], s.limit, false) }
-        .Quality => { let _ = action(QUALITY_MENU, [s.quality.clone()], 0, false) }
         .Auto => {
             s.automatic = !s.automatic
             let _ = action(SAVE_AUTO, [], 0, s.automatic)
@@ -120,28 +195,32 @@ fn on(mut s: State, move msg: Msg) needs { ui.desktop.Host, Platform, std.sys.Pr
                 if s.rows[i].id == id { s.rows[i].selected = !s.rows[i].selected }
             }
         }
-        .Reveal { id } => {
-            for row in s.rows {
-                if row.id == id && row.phase == .Ready { let _ = try ui.desktop.reveal_file(row.output) }
-            }
-        }
         .Remove { id } => {
+            for row in s.rows { if row.id == id { release_thumbnail(s.preview_host, row) } }
             if remove_one(mut s, id) { let _ = action(CANCEL, [], 0, false) }
         }
         .Pulse => {}
     }
-    // Picker and menu actions enqueue their result synchronously. Apply it
+    // The file picker and paste action enqueue their results synchronously. Apply it
     // before returning so the selection and drag payload change together.
-    if msg == .Choose || msg == .Paste || msg == .Limit || msg == .Quality {
-        while poll() is .Some(event) { consume(mut s, event) }
+    if msg == .Choose || msg == .Paste {
+        while poll() is .Some(event) { desktop_event(mut s, event) }
     }
     pump(mut s)
 }
 
+fn tray_height(s: State) -> u64 {
+    if s.settings { return s.frozen_height }
+    let n = s.rows.len()
+    if n == 0 { 304 } else if n > 5 { 541 } else { 216 + 65*n }
+}
+
 fn shell(s: State, mut sh: ui.app.Shell<u64, Msg>) {
-    let size = ui.app.Size.new(478.0, 456.0)
+    let size = ui.app.Size.new(458.0,tray_height(s).to_f32())
     sh.window_with(1u64, "BloodyClipper", ui.app.WindowSpec {
-        kind: .Standard { initial_size: size, min: .Some(size) }, capacity: 1024u64
+        kind: .FloatingPanel { size, focus: .Activating },
+        theme: if s.dark { .Dark } else { .Light },
+        motion: if s.reduced { .Reduced } else { .Full }, capacity: 1024u64
     })
 }
 
@@ -149,7 +228,7 @@ fn subscribe(s: State, mut sh: ui.app.Shell<u64, Msg>, fd: i32) {
     if fd >= 0 { sh.fd(fd, .Pulse) }
     // Timer ticks only serve opt-in clipboard changes, progress animation,
     // hourly cleanup or the rare fallback when pipe creation failed.
-    let interval = if s.collect { 100 } else if s.active != 0 { 110 }
+    let interval = if s.collect { 100 } else if s.active != 0 && !s.reduced { 240 }
         else if fd < 0 { 160 } else { 3600000 }
     sh.every("desktop", std.time.millis(interval), .Pulse)
 }
@@ -173,6 +252,9 @@ pub fn main() -> u8 {
             { _win, state, mut v => draw(state, mut v) },
             { mut state, move msg, mut _cmds => on(mut state, move msg) }) {
             if !mounted && r.is_open(1u64) {
+                s.preview_host = r.window_handle(1u64)
+                s.mark = load_mark(s.preview_host)
+                r.invalidate(1u64)
                 Platform.mounted()
                 mounted = true
             }

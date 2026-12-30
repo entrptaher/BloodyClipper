@@ -1,0 +1,42 @@
+struct Output { after: usize }
+struct Item { selected: bool, output: Option<Output> }
+impl Item {
+    fn output(&self) -> Option<&Output> { self.output.as_ref() }
+}
+
+struct Queue { items: Vec<Item> }
+impl Queue {
+// INSERT_QUEUE_METHODS
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn total(a: u32, b: u32, c: u32, mask: u32, ready: u32) -> u64 {
+    let mut q = Queue { items: Vec::new() };
+    for (i, size) in [a, b, c].into_iter().enumerate() {
+        q.items.push(Item {
+            selected: mask & (1 << i) != 0,
+            output: (ready & (1 << i) != 0).then_some(Output { after: size as usize }),
+        });
+    }
+    q.bytes() as u64
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn scan(seed: u32, n: u32) -> u64 {
+    let mut q = Queue { items: Vec::new() };
+    for i in 0..64 {
+        q.items.push(Item {
+            selected: true,
+            output: (i % 8 != 0).then_some(Output {
+                after: [594295, 565006, 495767][i % 3],
+            }),
+        });
+    }
+    let mut sum = 0u64;
+    for step in 0..n {
+        let index = ((seed + step * 17) % 64) as usize;
+        q.items[index].selected = !q.items[index].selected;
+        sum += q.bytes() as u64;
+    }
+    sum
+}

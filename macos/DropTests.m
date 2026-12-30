@@ -29,6 +29,25 @@ NSArray<NSString *> *BCIngestDrop(NSPasteboard *board) {
 
 int main(void) {
     @autoreleasepool {
+        NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0,0,458,304)];
+        BCDropController *tray = [BCDropController new];
+        [tray installControls:root];
+        assert(root.subviews.count == 5);
+        NSButton *close = (NSButton *)root.subviews[0];
+        NSButton *mini = (NSButton *)root.subviews[1];
+        assert(close.action == @selector(hide:) && mini.action == @selector(mini:));
+        assert(NSMidX(close.frame)==26 && NSMidX(mini.frame)==49);
+        tray.handle.hidden = NO;
+        for (NSNumber *h in @[@281,@411,@541,@304]) {
+            [root setFrameSize:NSMakeSize(458,h.doubleValue)];
+            assert(fabs(NSMidY(close.frame)-(h.doubleValue-27)) <= 0.5);
+            assert(fabs(NSMidY(mini.frame)-NSMidY(close.frame)) <= 0.5);
+            assert(fabs(NSMidY(tray.grip.frame)-NSMidY(close.frame)) <= 0.5);
+            assert(NSMidX(tray.grip.frame)==79);
+            assert(fabs(NSMidY(tray.handle.frame)-44) <= 0.5);
+            assert([root hitTest:NSMakePoint(300,44)] == tray.handle);
+            assert([root hitTest:NSMakePoint(407,44)] != tray.handle);
+        }
         // Preserve reachability of the Blood delegate's existing methods.
         BCFakeDelegate *original = [BCFakeDelegate new];
         BCReceiver *receiver = [BCReceiver new];

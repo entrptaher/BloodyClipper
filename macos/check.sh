@@ -17,3 +17,12 @@ clang -Wall -Wextra -Werror -fobjc-arc -framework Foundation macos/Worker.m maco
 clang -fobjc-arc -framework AppKit -DBC_CLIPBOARD_TESTS macos/Worker.m macos/FlowTests.m -o "$temp/flow"
 "$temp/flow" "$engine" "$temp/captures"
 sh macos/check-package.sh
+
+# Optional local fixtures for the asynchronous preview and cancellation tests.
+if [ "$#" -ne 0 ]; then
+    test "$#" -eq 3 || { echo 'Expected paths to an image, PDF and video' >&2; exit 2; }
+    clang -Wall -Wextra -Werror -fobjc-arc -framework Foundation -framework CoreGraphics \
+        -framework ImageIO -framework AVFoundation -framework CoreMedia \
+        macos/Thumbnails.m macos/ThumbnailTests.m -o "$temp/thumbnails"
+    "$temp/thumbnails" "$@"
+fi

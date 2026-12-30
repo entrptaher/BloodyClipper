@@ -9,7 +9,8 @@
 
 void BCInstallDrop(void);
 void BCCompact(void);
-void BCUpdateDrop(NSArray<NSString *> *, NSInteger, BOOL);
+void BCHide(void);
+void BCUpdateDrop(NSArray<NSString *> *, NSInteger, BOOL, BOOL);
 NSArray<NSString *> *BCPaste(BOOL);
 void BCSetCollect(BOOL);
 void BCCleanupClipboardFiles(void);
@@ -78,6 +79,9 @@ static void post(NSString *kind, NSUInteger job, NSArray *items, NSString *note)
         if (events.count == 1) signalEvents();
     }
 }
+// Only the row ID crosses the event queue. The pixels use a bounded binary transfer.
+void BCThumbnailReady(uint64_t rowID) { post(@"thumbnail",rowID,@[],@""); }
+
 static NSDictionary *entry(NSString *path, NSString *result, NSNumber *bytes, NSString *detail) {
     return @{@"path":path, @"title":shortName(path.lastPathComponent),
              @"result":result, @"before":@0, @"bytes":bytes, @"detail":detail};
@@ -204,28 +208,80 @@ static NSArray<NSString *> *qualities(void) { return @[@"high",@"balanced",@"sma
 - (void)choose:(NSMenuItem *)sender { self.choice = sender.tag; }
 @end
 
-static void chooseSetting(BOOL isLimit, NSUInteger selected, NSString *current) {
-    NSArray *options = isLimit ? (NSArray *)limits() : (NSArray *)qualities();
-    NSMenu *menu = [[NSMenu alloc] initWithTitle:isLimit ? @"Combined limit" : @"Quality"];
-    BCMenuChoice *target = [BCMenuChoice new];
-    target.choice = -1;
-    for (NSUInteger i=0; i<options.count; ++i) {
-        NSString *title = isLimit ? [NSString stringWithFormat:@"%@ MB total",options[i]] :
-            @[@"High quality", @"Balanced", @"Smaller"][i];
-        NSMenuItem *item = [menu addItemWithTitle:title action:@selector(choose:) keyEquivalent:@""];
-        item.target = target;
-        item.tag = i;
-        if ([options[i] isEqual:isLimit ? @(selected) : current]) item.state = NSControlStateValueOn;
+NSView *BCTrayView(void);
+
+static NSPoint menuAnchor(NSRect bounds, BOOL flipped, CGFloat width, CGFloat inset, CGFloat top) {
+    return NSMakePoint(MAX(NSMinX(bounds),NSMaxX(bounds)-inset-width),
+                       flipped ? NSMinY(bounds)+top : NSMaxY(bounds)-top);
+}
+
+static void presentMenu(NSMenu *menu, CGFloat inset, CGFloat top) {
+    NSView *view = BCTrayView();
+    if (!view) return;
+    if (!top) {
+        // A scrolled row can start between grid lines. Use the actual click
+        // in the content view for this context menu only.
+        NSPoint local = [view convertPoint:view.window.mouseLocationOutsideOfEventStream fromView:nil];
+        top = view.flipped ? local.y : NSHeight(view.bounds)-local.y;
     }
-    [menu popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil];
-    if (target.choice < 0) return;
-    id value = options[target.choice];
-    [NSUserDefaults.standardUserDefaults setObject:value forKey:isLimit ? @"TotalMB" : @"Quality"];
-    if (isLimit) post(@"limit",[value unsignedIntegerValue],@[],@"");
-    else post(@"quality",0,@[],value);
+    NSPoint origin = menuAnchor(view.bounds,view.flipped,menu.size.width,inset,top);
+    [menu popUpMenuPositioningItem:nil atLocation:origin inView:view];
+}
+
+uint32_t bc_menu(uint32_t kind, uint64_t inset, uint64_t top, uint32_t enabled) {
+    @autoreleasepool {
+        NSArray *labels = kind == 1 ? @[@"Show Result in Finder",@"Show Original in Finder",@"Copy Original"] :
+            @[@"Select All",@"Deselect All",@"Recompress Selection",@"Show Floating Drop"];
+        NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+        menu.autoenablesItems = NO;
+        BCMenuChoice *target = [BCMenuChoice new];
+        for (NSUInteger i=0; i<labels.count; ++i) {
+            NSMenuItem *item = [menu addItemWithTitle:labels[i] action:@selector(choose:) keyEquivalent:@""];
+            item.target = target;
+            item.tag = i+1;
+            if (i == (kind == 1 ? 0 : 2)) item.enabled = enabled != 0;
+        }
+        presentMenu(menu,inset,top);
+        return (uint32_t)target.choice;
+    }
+}
+
+void bc_save_setting(uint64_t limit, const uint8_t *quality, uint64_t length) {
+    @autoreleasepool {
+        NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
+        if (limit) {
+            if ([limits() containsObject:@(limit)]) [settings setObject:@(limit) forKey:@"TotalMB"];
+        } else {
+            NSString *value = utf8(quality,length);
+            if ([qualities() containsObject:value]) [settings setObject:value forKey:@"Quality"];
+        }
+    }
+}
+
+void bc_sync_drop(const uint8_t *bytes, uint64_t n, uint64_t count, uint32_t busy, uint32_t showHandle) {
+    @autoreleasepool { BCUpdateDrop(pathsFrom(bytes,n),(NSInteger)count,busy!=0,showHandle!=0); }
+}
+
+static void motionPreference(void) {
+    post(@"motion",NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion,@[],@"");
+}
+
+static void appearancePreference(void) {
+    NSString *mode = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleInterfaceStyle"];
+    post(@"appearance",[mode isEqualToString:@"Dark"],@[],@"");
 }
 
 static void restoreSettings(void) {
+    appearancePreference();
+    [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"AppleInterfaceThemeChangedNotification"
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            (void)note; appearancePreference();
+        }];
+    motionPreference();
+    [NSWorkspace.sharedWorkspace.notificationCenter
+        addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+        object:nil queue:NSOperationQueue.mainQueue
+        usingBlock:^(NSNotification *note) { (void)note; motionPreference(); }];
     NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
     NSNumber *limit = [settings objectForKey:@"TotalMB"];
     NSString *quality = [settings stringForKey:@"Quality"];
@@ -236,11 +292,13 @@ static void restoreSettings(void) {
 
 // Action numbers are defined in src/platform.blood.
 int32_t bc_action(uint32_t action,const uint8_t *bytes,uint64_t n,uint64_t count,uint32_t flag) {
+    (void)count;
     @autoreleasepool {
         switch (action) {
             case 1: BCReceiveFiles(BCPaste(NO)); break;
             case 2: return BCCopy(pathsFrom(bytes,n)) ? 1 : 0;
             case 3: BCCompact(); break;
+            case 4: BCHide(); break;
             case 5: {
                 NSMutableArray *paths = [NSMutableArray new];
                 for (NSString *path in pathsFrom(bytes,n)) {
@@ -253,9 +311,6 @@ int32_t bc_action(uint32_t action,const uint8_t *bytes,uint64_t n,uint64_t count
             case 6: collecting = flag; BCSetCollect(collecting); if (!collecting) copyBack = NO; break;
             case 7: copyBack = collecting && flag; break;
             case 8: currentJob = 0; currentPaths = nil; BCCancel(); break;
-            case 9: BCUpdateDrop(pathsFrom(bytes,n),(NSInteger)count,flag!=0); break;
-            case 10: chooseSetting(YES,count,nil); break;
-            case 11: chooseSetting(NO,0,pathsFrom(bytes,n).firstObject); break;
             case 12: [NSUserDefaults.standardUserDefaults setBool:!flag forKey:@"Manual"]; break;
             case 13: restoreSettings(); break;
             default: return 0;

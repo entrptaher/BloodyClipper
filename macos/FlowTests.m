@@ -6,11 +6,12 @@
 #include <assert.h>
 #include <poll.h>
 
+NSView *BCTrayView(void) { return nil; }
 void BCInstallDrop(void) {}
 void BCCompact(void) {}
 void BCHide(void) {}
-void BCUpdateDrop(NSArray<NSString *> *files, NSInteger count, BOOL busy) {
-    (void)files; (void)count; (void)busy;
+void BCUpdateDrop(NSArray<NSString *> *files, NSInteger count, BOOL busy, BOOL showHandle) {
+    (void)files; (void)count; (void)busy; (void)showHandle;
 }
 
 static BOOL readable(int fd) {
@@ -39,6 +40,10 @@ int main(int argc, const char **argv) {
         testRoot = [NSURL fileURLWithPath:@(argv[2]) isDirectory:YES];
         assert(bc_action(6,NULL,0,0,1));
         assert(bc_action(7,NULL,0,0,1));
+        NSRect bounds = NSMakeRect(0,0,458,304);
+        assert(NSEqualPoints(menuAnchor(bounds,YES,142,14,94),NSMakePoint(302,94)));
+        assert(NSEqualPoints(menuAnchor(bounds,NO,142,14,94),NSMakePoint(302,210)));
+        assert(NSEqualPoints(menuAnchor(bounds,YES,110,111,94),NSMakePoint(237,94)));
         assert(!bc_poll());
         NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc]
             initWithBitmapDataPlanes:NULL pixelsWide:512 pixelsHigh:512
