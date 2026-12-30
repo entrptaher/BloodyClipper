@@ -1,0 +1,120 @@
+namespace bloodyclipper
+
+fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+fn button_style(bg: u32, hover: u32, ink: u32) -> ui.Style {
+    ui.Style {
+        bg: .Some(rgb(bg)), hover_bg: .Some(rgb(hover)), radius: 9.0,
+        color: .Some(rgb(ink)), font: ui.Font { face: ui.FACE_BOLD, size_pt: 13.0 }
+    }
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let bg = v.style(ui.Style { bg: .Some(rgb(0x1A1419u32)) })
+    let card = v.style(ui.Style { bg: .Some(rgb(0x301820u32)), radius: 16.0, border_w: 1.0, border: .Some(rgb(0x673040u32)) })
+    let plate = v.style(ui.Style { bg: .Some(rgb(0x281F25u32)), radius: 11.0 })
+    let heading = v.style(ui.Style { color: .Some(rgb(0xFFF8FAu32)), font: ui.Font { face: ui.FACE_BOLD, size_pt: 20.0 } })
+    let body = v.style(ui.Style { color: .Some(rgb(0xFFF8FAu32)), font: ui.Font { face: ui.FACE_BOLD, size_pt: 14.0 } })
+    let soft = v.style(ui.Style { color: .Some(rgb(0xCEBCC5u32)), font: ui.Font { size_pt: 12.0 } })
+    let good = v.style(ui.Style { color: .Some(rgb(0x8CE2C3u32)), font: ui.Font { size_pt: 12.0 } })
+    let accent = v.style(button_style(0xCF123Bu32,0xE9214Eu32,0xFFFFFFu32))
+    let quiet = v.style(button_style(0x372930u32,0x4C3440u32,0xFFE8F0u32))
+    let on = v.style(button_style(0x55192Bu32,0x6E2139u32,0xFFB5C4u32))
+    let n = s.rows.len()
+    let count = count_selected(s)
+    let ready = share(s).len()
+    let busy = s.active != 0
+    let over = selected_size(s) > s.limit * 1000000
+    let quality: str = if s.quality == "balanced" { "Balanced" } else if s.quality == "high" { "High quality" } else { "Smaller" }
+    v.key(.Char { ch: 'v' },ui.Mods { cmd: true },.Paste)
+    v.key(.Char { ch: 'c' },ui.Mods { cmd: true },.Copy)
+    v.key(.Char { ch: 'o' },ui.Mods { cmd: true },.Choose)
+    v.key(.Char { ch: 'a' },ui.Mods { cmd: true },.All)
+    v.key(.Char { ch: '.' },ui.Mods { cmd: true },.Cancel)
+    v.key(.Escape,ui.Mods {},.Compact)
+    v.key(.Enter,ui.Mods {},.Compress)
+    v.col("root",ui.Box { h: .Fill, style: bg, gap: 12.0 }.with_pad_all(16.0)) { mut v =>
+        v.row("head",ui.Box { h: .Fixed(34.0), align: .Center, gap: 8.0 }) { mut v =>
+            v.spacer("drag-grip",.Fixed(100.0),.Hug)
+            v.label_styled("BloodyClipper",heading)
+            v.spacer("space",.Fill,.Hug)
+            v.button_box("choose","Add…",.Fixed(67.0),.Fixed(34.0),quiet,.Choose)
+            v.button_box("paste","Paste  ⌘V",.Fixed(94.0),.Fixed(34.0),accent,.Paste)
+        }
+        v.row("options",ui.Box { h: .Fixed(32.0), gap: 8.0, align: .Center }) { mut v =>
+            v.button_box("auto", if s.automatic { "✓  Auto-compress" } else { "Auto-compress" },.Fill,.Fixed(32.0),if s.automatic { on } else { quiet },.Auto)
+            v.describe_switch(s.automatic)
+            v.button_box("limit","${s.limit} MB total  ⌄",.Fixed(128.0),.Fixed(32.0),quiet,.Limit)
+            v.button_box("quality","$quality  ⌄",.Fixed(126.0),.Fixed(32.0),quiet,.Quality)
+        }
+        if n == 0 {
+            v.col("well",ui.Box { style: card, h: .Fill, gap: 9.0, align: .Center, justify: .Center }) { mut v =>
+                v.canvas_static("drop",ui.Size {w:132.0,h:80.0},paint_drop)
+                v.label_styled("Drop files here",heading)
+                v.label_styled("Images, videos, audio and PDFs",soft)
+                v.button_box("picker","Choose files…",.Fixed(136.0),.Fixed(35.0),quiet,.Choose)
+            }
+        } else {
+            v.row("summary",ui.Box { gap: 8.0, align: .Center, h: .Fixed(28.0) }) { mut v =>
+                v.button_box("all", if count == n { "✓" } else { "All" },.Fixed(38.0),.Fixed(27.0),if count == n { accent } else { quiet },.All)
+                let summary = if over { "Over ${s.limit} MB limit" } else if ready > 0 { "$ready ready · ${size_label(selected_size(s))}" } else if count == 0 { "$n in tray" } else { "$count selected" }
+                v.label_styled(summary,body)
+                v.spacer("space",.Fill,.Hug)
+                if busy { v.button_box("cancel-all","Cancel all",.Fixed(90.0),.Fixed(27.0),on,.Cancel) }
+                v.button_box("clear","Clear",.Fixed(62.0),.Fixed(27.0),quiet,.Clear)
+            }
+            v.scroll("files",ui.Box { h: .Fill, gap: 5.0 }) { mut v =>
+                for row in s.rows {
+                    let id = row.id
+                    v.row_ix(id,ui.Box { h: .Fixed(55.0), style: plate, align: .Center, gap: 9.0 }.with_pad_all(8.0)) { mut v =>
+                        v.button_box("check",if row.selected { "✓" } else { " " },.Fixed(26.0),.Fixed(26.0),if row.selected { accent } else { quiet },.Select { id })
+                        v.describe_switch(row.selected)
+                        v.col("file",ui.Box { gap: 3.0 }) { mut v =>
+                            v.label_styled(row.title,body)
+                            let info = match row.phase {
+                                .Ready => row.detail.clone()
+                                .Waiting => "Waiting"
+                                .Failed => "Couldn’t fit · retry or raise the limit"
+                                .Pending => "Queued"
+                                .Running => if s.tick % 3 == 0 { "Compressing ·" } else if s.tick % 3 == 1 { "Compressing ··" } else { "Compressing ···" }
+                            }
+                            v.label_styled(info, if row.phase == .Ready { good } else { soft })
+                        }
+                        v.on_click(.Select { id })
+                        if row.phase == .Ready { v.button_box("show","Finder",.Fixed(64.0),.Fixed(29.0),quiet,.Reveal { id }) }
+                        let pending = row.phase == .Pending || row.phase == .Running
+                        v.button_box("remove",if pending { "Cancel" } else { "×" },.Fixed(if pending { 69.0 } else { 30.0 }),.Fixed(29.0),quiet,.Remove { id })
+                    }
+                }
+            }
+        }
+        v.row("footer",ui.Box { h: .Fixed(34.0), gap: 7.0, align: .Center }) { mut v =>
+            v.button_box("collect",if s.collect { "✓  Collect" } else { "Collect" },.Fixed(88.0),.Fixed(33.0),if s.collect { on } else { quiet },.Collect)
+            v.describe_switch(s.collect)
+            if s.collect {
+                v.button_box("replace",if s.replace { "✓  Copy back" } else { "Copy back" },.Fixed(106.0),.Fixed(33.0),if s.replace { on } else { quiet },.Replace)
+                v.describe_switch(s.replace)
+            }
+            v.spacer("space",.Fill,.Hug)
+            v.button_box("compact","Float",.Fixed(65.0),.Fixed(34.0),quiet,.Compact)
+            if n > 0 {
+                if ready > 0 {
+                    v.button_box("copy","Copy $ready",.Fixed(113.0),.Fixed(34.0),accent,.Copy)
+                } else if count == 0 {
+                    v.button_box("select-all","Select all",.Fixed(113.0),.Fixed(34.0),quiet,.All)
+                } else if !busy {
+                    v.button_box("go", if over { "Fit $count" } else { "Compress $count" },.Fixed(121.0),.Fixed(34.0),accent,.Compress)
+                }
+            }
+        }
+        let hint = if s.note != "" { s.note.clone() } else if ready > 0 { "Drag the drop to attach · Option-drag to move" } else if s.replace { "Replace unchanged clipboard copies when smaller" } else if s.collect { "New clipboard items arrive unchecked" } else { "Collect watches the clipboard · Esc floats the drop" }
+        v.label_styled(hint,soft)
+    }
+}
+
+fn size_label(bytes: u64) -> str {
+    if bytes < 1000 { return "$bytes B" }
+    if bytes < 1000000 { return "${bytes / 1000} KB" }
+    let value = (bytes + 5000) / 10000
+    "${value / 100}.${(value / 10) % 10}${value % 10} MB"
+}

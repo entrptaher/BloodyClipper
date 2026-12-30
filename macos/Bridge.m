@@ -1,0 +1,227 @@
+// One-way events into the Blood UI loop. AppKit and the worker completion
+// callback deliver on the main thread, so no borrowed Blood buffers escape.
+#import <AppKit/AppKit.h>
+#import <stdint.h>
+#include <string.h>
+
+void BCInstallDrop(void);
+void BCCompact(void);
+void BCUpdateDrop(NSArray<NSString *> *, NSInteger, BOOL);
+NSArray<NSString *> *BCPaste(BOOL);
+void BCSetCollect(BOOL);
+void BCCleanupClipboardFiles(void);
+BOOL BCCopy(NSArray<NSString *> *);
+BOOL BCReplaceIfUnchanged(NSArray<NSString *> *, NSArray<NSString *> *);
+BOOL BCStart(NSString *, NSArray<NSString *> *, NSString *, NSString *, NSUInteger);
+void BCCancel(void);
+
+static NSMutableArray<NSData *> *events;
+static BOOL collecting;
+static BOOL copyBack;
+static NSUInteger currentJob;
+static NSArray *currentPaths;
+
+static NSString *shortName(NSString *name) {
+    if (name.length <= 24) return name;
+    NSRange a = [name rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 15)];
+    NSRange b = [name rangeOfComposedCharacterSequencesForRange:NSMakeRange(name.length-7, 7)];
+    return [NSString stringWithFormat:@"%@…%@",[name substringWithRange:a],[name substringWithRange:b]];
+}
+static void post(NSString *kind, NSUInteger job, NSArray *items, NSString *note) {
+    if (!events) events = [NSMutableArray new];
+    NSData *data = [NSJSONSerialization dataWithJSONObject:@{
+        @"kind":kind, @"job":@(job), @"items":items, @"note":note
+    } options:0 error:nil];
+    if (data) [events addObject:data];
+}
+static NSDictionary *entry(NSString *path, NSString *result, NSNumber *bytes, NSString *detail) {
+    return @{@"path":path, @"title":shortName(path.lastPathComponent),
+             @"result":result, @"before":@0, @"bytes":bytes, @"detail":detail};
+}
+static void incoming(NSArray *paths, BOOL background) {
+    static NSSet *extensions;
+    if (!extensions) extensions = [NSSet setWithArray:[@"png jpg jpeg heic heif webp avif tif tiff bmp gif mov mp4 m4v pdf m4a mp3 wav flac aiff aif aac caf svg webm mkv" componentsSeparatedByString:@" "]];
+    NSMutableArray *items = [NSMutableArray new];
+    for (NSString *path in paths) {
+        if (path.isAbsolutePath && [extensions containsObject:path.pathExtension.lowercaseString]) {
+            [items addObject:entry(path, @"", @0, @"")];
+        }
+    }
+    if (items.count > 64) {
+        post(@"notice",0,@[],@"Choose up to 64 files.");
+    } else if (items.count) {
+        post(background ? @"collected" : @"added",0,items,
+            items.count == paths.count ? @"" : @"Unsupported files skipped");
+    } else if (!background) {
+        post(@"notice",0,@[],@"Choose images, video, audio or PDFs.");
+    }
+}
+
+void BCReceiveFiles(NSArray<NSString *> *paths) { incoming(paths, NO); }
+void BCShared(NSArray<NSString *> *paths) {
+    NSMutableArray *done = [NSMutableArray new];
+    for (NSString *p in paths) [done addObject:entry(p,@"",@0,@"")];
+    post(@"shared",0,done,@"Dropped · check the draft");
+}
+
+void BCFinished(NSUInteger job, NSDictionary *report) {
+    if (!currentJob || job != currentJob) return;
+    currentJob = 0;
+    NSArray *sources = currentPaths;
+    currentPaths = nil;
+    if (![report[@"ok"] boolValue]) {
+        NSString *failure = report[@"error"];
+        if (failure.length > 50) failure = nil;
+        post(@"failed",job,@[],failure.length ? failure : @"Couldn’t fit batch · raise the limit or retry");
+        return;
+    }
+    NSMutableArray *rows = [NSMutableArray new];
+    NSMutableArray *outputs = [NSMutableArray new];
+    BOOL smaller = YES;
+    for (NSDictionary *file in report[@"files"]) {
+        NSString *path = file[@"input"];
+        NSString *out = [file[@"output"] isKindOfClass:NSString.class] ? file[@"output"] : path;
+        NSNumber *before = file[@"before"];
+        NSNumber *after = file[@"after"];
+        if ([after compare:before] != NSOrderedAscending || [out isEqual:path]) smaller = NO;
+        NSString *detail = [out isEqual:path] ? @"Original kept" :
+            [NSString stringWithFormat:@"%@ → %@",
+              [NSByteCountFormatter stringFromByteCount:before.longLongValue countStyle:NSByteCountFormatterCountStyleFile],
+              [NSByteCountFormatter stringFromByteCount:after.longLongValue countStyle:NSByteCountFormatterCountStyleFile]];
+        NSMutableDictionary *value = [entry(path,out,after,detail) mutableCopy];
+        value[@"before"] = before;
+        [rows addObject:value];
+        [outputs addObject:out];
+    }
+    BOOL replaced = copyBack && smaller && BCReplaceIfUnchanged(sources,outputs);
+    post(@"done",job,rows,replaced ? @"Copied smaller result" : @"");
+}
+
+static NSString *utf8(const uint8_t *p, uint64_t n) {
+    return [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding];
+}
+static NSArray *pathsFrom(const uint8_t *p, uint64_t n) {
+    if (!n) return @[];
+    return [utf8(p,n) componentsSeparatedByString:@"\0"];
+}
+
+int32_t bc_submit(const uint8_t *exe,uint64_t e,const uint8_t *items,uint64_t n,
+                  const uint8_t *cap,uint64_t l,const uint8_t *q,uint64_t m,uint64_t job) {
+    @autoreleasepool {
+        NSString *engine = utf8(exe,e);
+        if (![engine isAbsolutePath]) {
+            for (NSString *dir in [NSProcessInfo.processInfo.environment[@"PATH"] componentsSeparatedByString:@":"]) {
+                NSString *candidate = [dir stringByAppendingPathComponent:engine];
+                if ([NSFileManager.defaultManager isExecutableFileAtPath:candidate]) { engine=candidate; break; }
+            }
+        }
+        NSArray *paths = pathsFrom(items,n);
+        if (!BCStart(engine, paths, utf8(cap,l), utf8(q,m),job)) return 0;
+        currentJob = job;
+        currentPaths = paths;
+        return 1;
+    }
+}
+
+uint64_t bc_poll(void) {
+    @autoreleasepool {
+        BCInstallDrop();
+        static NSTimeInterval nextSweep;
+        NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+        if (now >= nextSweep) {
+            nextSweep = now + 3600;
+            BCCleanupClipboardFiles();
+        }
+        if (collecting) {
+            NSArray *batch = BCPaste(YES);
+            if (batch.count) incoming(batch,YES);
+        }
+        return events.firstObject.length;
+    }
+}
+uint64_t bc_take(uint8_t *bytes, uint64_t n) {
+    NSData *data = events.firstObject;
+    if (!data || data.length != n) return 0;
+    memcpy(bytes,data.bytes,n);
+    [events removeObjectAtIndex:0];
+    return n;
+}
+
+// Do not persist clipboard opt-in or any file paths.
+static NSArray<NSNumber *> *limits(void) { return @[@1,@2,@5,@8,@10,@20,@25,@50,@100]; }
+static NSArray<NSString *> *qualities(void) { return @[@"high",@"balanced",@"small"]; }
+@interface BCMenuChoice : NSObject
+@property NSInteger choice;
+@end
+@implementation BCMenuChoice
+- (void)choose:(NSMenuItem *)sender { self.choice = sender.tag; }
+@end
+
+static void chooseSetting(BOOL isLimit, NSUInteger selected, NSString *current) {
+    NSArray *options = isLimit ? (NSArray *)limits() : (NSArray *)qualities();
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:isLimit ? @"Combined limit" : @"Quality"];
+    BCMenuChoice *target = [BCMenuChoice new];
+    target.choice = -1;
+    for (NSUInteger i=0; i<options.count; ++i) {
+        NSString *title = isLimit ? [NSString stringWithFormat:@"%@ MB total",options[i]] :
+            @[@"High quality", @"Balanced", @"Smaller"][i];
+        NSMenuItem *item = [menu addItemWithTitle:title action:@selector(choose:) keyEquivalent:@""];
+        item.target = target;
+        item.tag = i;
+        if ([options[i] isEqual:isLimit ? @(selected) : current]) item.state = NSControlStateValueOn;
+    }
+    [menu popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil];
+    if (target.choice < 0) return;
+    id value = options[target.choice];
+    [NSUserDefaults.standardUserDefaults setObject:value forKey:isLimit ? @"TotalMB" : @"Quality"];
+    if (isLimit) post(@"limit",[value unsignedIntegerValue],@[],@"");
+    else post(@"quality",0,@[],value);
+}
+
+static void restoreSettings(void) {
+    NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
+    NSNumber *limit = [settings objectForKey:@"TotalMB"];
+    NSString *quality = [settings stringForKey:@"Quality"];
+    if (limit && [limits() containsObject:limit]) post(@"limit",limit.unsignedIntegerValue,@[],@"");
+    if (quality && [qualities() containsObject:quality]) post(@"quality",0,@[],quality);
+    if ([settings boolForKey:@"Manual"]) post(@"manual",0,@[],@"");
+}
+
+// Action numbers are defined in src/platform.blood.
+int32_t bc_action(uint32_t action,const uint8_t *bytes,uint64_t n,uint64_t count,uint32_t flag) {
+    @autoreleasepool {
+        switch (action) {
+            case 1: BCReceiveFiles(BCPaste(NO)); break;
+            case 2: return BCCopy(pathsFrom(bytes,n)) ? 1 : 0;
+            case 3: BCCompact(); break;
+            case 5: {
+                NSMutableArray *paths = [NSMutableArray new];
+                for (NSString *path in pathsFrom(bytes,n)) {
+                    [paths addObject:path.isAbsolutePath ? path :
+                        [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:path]];
+                }
+                BCReceiveFiles(paths);
+                break;
+            }
+            case 6: collecting = flag; BCSetCollect(collecting); if (!collecting) copyBack = NO; break;
+            case 7: copyBack = collecting && flag; break;
+            case 8: currentJob = 0; currentPaths = nil; BCCancel(); break;
+            case 9: BCUpdateDrop(pathsFrom(bytes,n),(NSInteger)count,flag!=0); break;
+            case 10: chooseSetting(YES,count,nil); break;
+            case 11: chooseSetting(NO,0,pathsFrom(bytes,n).firstObject); break;
+            case 12: [NSUserDefaults.standardUserDefaults setBool:!flag forKey:@"Manual"]; break;
+            case 13: restoreSettings(); break;
+            default: return 0;
+        }
+        return 1;
+    }
+}
+
+// Command-line mode uses the exact queue/worker path without creating a window.
+// Pump the main queue for the process completion, never a busy wait.
+void bc_wait(void) {
+    @autoreleasepool {
+        if (!events.count)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    }
+}

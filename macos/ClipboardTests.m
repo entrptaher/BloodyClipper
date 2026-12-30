@@ -1,0 +1,156 @@
+// clang -fobjc-arc -framework AppKit -DBC_CLIPBOARD_TESTS macos/ClipboardTests.m -o build/check-clipboard
+// The test switch removes all references to the system clipboard at compile time.
+#ifdef BC_CLIPBOARD_TESTS
+#import "Clipboard.m"
+#import <assert.h>
+
+static NSPasteboardItem *raw(NSString *type, NSData *data) {
+    NSPasteboardItem *item = [NSPasteboardItem new];
+    assert([item setData:data forType:type]);
+    return item;
+}
+static NSPasteboardItem *file(NSString *path) {
+    NSPasteboardItem *item = [NSPasteboardItem new];
+    assert([item setString:[NSURL fileURLWithPath:path].absoluteString forType:NSPasteboardTypeFileURL]);
+    return item;
+}
+static void put(NSArray *items) {
+    [testBoard clearContents];
+    assert([testBoard writeObjects:items]);
+}
+static NSData *sample(NSBitmapImageFileType type) {
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
+        initWithBitmapDataPlanes:NULL pixelsWide:2 pixelsHigh:2 bitsPerSample:8
+        samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+        bytesPerRow:8 bitsPerPixel:32];
+    memset(rep.bitmapData, 255, 16);
+    return [rep representationUsingType:type properties:@{}];
+}
+int main(void) {
+    @autoreleasepool {
+        testBoard = [NSPasteboard pasteboardWithUniqueName];
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSURL *temp = [fm.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        assert(mkdir(temp.fileSystemRepresentation,0700)==0);
+        testRoot = [temp URLByAppendingPathComponent:@"test-captures"];
+        NSString *first = [temp URLByAppendingPathComponent:@"Frame 1.png"].path;
+        NSString *second = [temp URLByAppendingPathComponent:@"Zürich #2.png"].path;
+        NSData *png = sample(NSBitmapImageFileTypePNG);
+        NSData *tiff = sample(NSBitmapImageFileTypeTIFF);
+        NSMutableData *pdf = [NSMutableData data];
+        CGDataConsumerRef consumer = CGDataConsumerCreateWithCFData((__bridge CFMutableDataRef)pdf);
+        CGContextRef page = CGPDFContextCreate(consumer, NULL, NULL);
+        CGPDFContextBeginPage(page, NULL);
+        CGContextFillRect(page, CGRectMake(30,30,45,45));
+        CGPDFContextEndPage(page);
+        CGPDFContextClose(page);
+        CGContextRelease(page);
+        CGDataConsumerRelease(consumer);
+        assert([png writeToFile:first atomically:YES] && [png writeToFile:second atomically:YES]);
+        put(@[file(first)]);
+        assert(!BCPaste(YES).count);
+        BCSetCollect(YES);
+        assert(!BCPaste(YES).count);
+        assert([BCPaste(NO) isEqual:@[first]]);
+        put(@[file(first),file(second)]);
+        NSArray *inputs = BCPaste(YES);
+        assert(inputs.count==2 && [inputs[0] isEqual:first] && [inputs[1] isEqual:second]);
+        assert(!BCPaste(YES).count);
+        assert(!BCReplaceIfUnchanged(@[first],@[second]));
+        assert(!BCReplaceIfUnchanged(inputs,@[second]));
+        assert(!BCReplaceIfUnchanged(inputs,@[second,@"relative.png"]));
+        assert(BCReplaceIfUnchanged(inputs,@[second,first]));
+        assert(!BCPaste(YES).count);
+        assert(testBoard.pasteboardItems.count==2);
+        assert([[[testBoard.pasteboardItems firstObject] stringForType:BCMarker] isEqual:@"1"]);
+        assert([BCPaste(NO).firstObject isEqual:second]);
+
+        put(@[raw(NSPasteboardTypePNG,png)]);
+        NSArray *capture = BCPaste(YES);
+        assert(capture.count==1);
+        NSString *path = capture.firstObject;
+        NSString *dir = path.stringByDeletingLastPathComponent;
+        struct stat st;
+        assert(!lstat(dir.fileSystemRepresentation,&st) && (st.st_mode&0777)==0700);
+        assert(!lstat(path.fileSystemRepresentation,&st) && (st.st_mode&0777)==0600);
+        assert([[NSData dataWithContentsOfFile:path] isEqual:png]);
+        NSPasteboard *drag = [NSPasteboard pasteboardWithUniqueName];
+        assert([drag writeObjects:@[raw(NSPasteboardTypePDF,pdf)]]);
+        NSString *drop = BCIngestDrop(drag).firstObject;
+        assert([drop.pathExtension isEqual:@"pdf"]);
+        assert(BCReplaceIfUnchanged(capture,@[second]));
+        assert([[testBoard dataForType:NSPasteboardTypePNG] isEqual:png]);
+        assert([testBoard stringForType:NSPasteboardTypeFileURL]);
+        assert(!BCPaste(YES).count);
+
+        NSPasteboardItem *note = [NSPasteboardItem new];
+        assert([note setString:@"Newer content" forType:NSPasteboardTypeString]);
+        put(@[file(first)]);
+        inputs = BCPaste(YES);
+        put(@[note]);
+        assert(!BCReplaceIfUnchanged(inputs,@[second]));
+        assert([[testBoard stringForType:NSPasteboardTypeString] isEqual:@"Newer content"]);
+        put(@[file(first),raw(NSPasteboardTypeString,png)]);
+        assert(BCPaste(YES).count==1);
+        assert(!BCReplaceIfUnchanged(@[first],@[second]));
+        for (NSString *marker in @[@"org.nspasteboard.TransientType",
+                                   @"org.nspasteboard.AutoGeneratedType",
+                                   @"org.nspasteboard.ConcealedType"]) {
+            NSPasteboardItem *item = file(first);
+            assert([item setString:@"1" forType:marker]);
+            put(@[item]);
+            assert(!BCPaste(YES).count && !BCPaste(NO).count);
+        }
+        BCSetExcludedApps(@[@"com.Example.Hidden"]);
+        testOwner = @"com.example.hidden";
+        put(@[file(first)]);
+        assert(!BCPaste(YES).count);
+        testOwner = nil;
+        assert(!BCPaste(YES).count);
+        NSPasteboardItem *hidden = file(first);
+        assert([hidden setString:@"com.example.hidden" forType:@"org.nspasteboard.source"]);
+        put(@[hidden]);
+        assert(!BCPaste(YES).count);
+        BCSetExcludedApps(@[]);
+        put(@[file(second)]);
+        assert(BCPaste(YES).count==1);
+        BCSetCollect(NO);
+        assert(!BCReplaceIfUnchanged(@[second],@[first]));
+        assert(BCCopy(@[first]));
+        assert([[testBoard dataForType:NSPasteboardTypePNG] isEqual:png]);
+        put(@[file(first)]);
+        BCSetCollect(YES);
+        assert(!BCPaste(YES).count);
+        put(@[raw(NSPasteboardTypeTIFF,tiff), raw(NSPasteboardTypePDF,pdf)]);
+        NSArray *multiple = BCPaste(YES);
+        assert(multiple.count == 2);
+        assert([[multiple[0] pathExtension] isEqual:@"tiff"]);
+        assert([[multiple[1] pathExtension] isEqual:@"pdf"]);
+        assert([[multiple[0] stringByDeletingLastPathComponent] isEqual:
+            [multiple[1] stringByDeletingLastPathComponent]]);
+        BCSetCollect(NO);
+
+        [drag releaseGlobally];
+
+        NSString *result = [dir stringByAppendingPathComponent:@"Clipboard 1.small.png"];
+        assert([png writeToFile:result atomically:YES]);
+        BCCleanupClipboardFiles();
+        assert([fm fileExistsAtPath:result]);
+        assert([fm setAttributes:@{NSFileModificationDate:[NSDate dateWithTimeIntervalSinceNow:-90000]}
+                    ofItemAtPath:dir error:nil]);
+        assert(BCCopy(@[result]));
+        BCCleanupClipboardFiles();
+        assert([fm fileExistsAtPath:result]);
+        [testBoard releaseGlobally];
+        NSURL *other = [testRoot URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        assert([fm createSymbolicLinkAtURL:other withDestinationURL:temp error:nil]);
+        assert([fm setAttributes:@{NSFileModificationDate:[NSDate dateWithTimeIntervalSinceNow:-90000]}
+                    ofItemAtPath:dir error:nil]);
+        BCCleanupClipboardFiles();
+        assert(![fm fileExistsAtPath:result] && [fm fileExistsAtPath:drop]);
+        assert([fm fileExistsAtPath:first] && [fm fileExistsAtPath:other.path]);
+        assert([fm removeItemAtURL:temp error:nil]);
+        puts("Private pasteboard, drag, replacement, privacy and retention checks passed.");
+    }
+}
+#endif

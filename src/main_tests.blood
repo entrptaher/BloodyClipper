@@ -1,12 +1,5 @@
 namespace bloodyclipper
 
-test "new batch invalidates previously shareable results" {
-    let s = State { paths: ["old.pdf"], outputs: ["old.small.pdf"] }
-    set_files(mut s, ["a.png", "b.mov"])
-    assert s.outputs.len() == 0
-    assert s.paths.len() == 2
-}
-
 test "desktop shell mounts with no foreground window" {
     provide { ui.WindowHost } {
         let r = ui.app.Runner.open_headless<u64, Msg>(.Scale1x)
@@ -14,7 +7,7 @@ test "desktop shell mounts with no foreground window" {
         let s = State {}
         assert r.next(
             mut s,
-            { _s, mut sh => { sh.window(1u64, "BloodyClipper", 438.0, 318.0) } },
+            shell,
             { _win, state, mut v => { draw(state, mut v) } },
             { mut _state, move _msg, mut _cmds => {} },
         )
@@ -27,4 +20,120 @@ test "bundled engine follows the app when moved" {
         .Some("/My Apps/Clipper.app/Contents/MacOS/rustyclipper")
     assert bundled_engine("/build/bloodyclipper") is .None
     assert bundled_engine("") is .None
+}
+
+fn fixture(name: str, bytes: u64) -> Entry {
+    Entry { path: name.clone(), title: name.clone(), bytes, detail: "Ready", result: "small-$name" }
+}
+
+test "clipboard items accumulate without selecting themselves" {
+    let s = State {}
+    enqueue(mut s,[fixture("manual",5)],false)
+    enqueue(mut s,[fixture("clipboard",6)],true)
+    assert count_selected(s) == 1
+    assert begin(mut s) == ["manual"]
+    finish(mut s,Event { job: s.active, kind: "done", note: "", items: [fixture("manual",5)] })
+    assert share(s) == ["small-manual"]
+    assert begin(mut s) == ["clipboard"]
+    assert share(s) == ["small-manual"]
+    s.rows[1].selected = true
+    assert share(s).len() == 0
+}
+
+test "cancel one while running ignores stale completion and refits survivors" {
+    let s = State {}
+    enqueue(mut s,[fixture("a",1),fixture("b",1)],false)
+    assert begin(mut s) == ["a","b"]
+    let old = s.active
+    let id = s.rows[0].id
+    assert remove_one(mut s,id)
+    assert begin(mut s) == ["b"]
+    let current = s.active
+    finish(mut s,Event { job: old, kind: "done", note: "", items: [fixture("a",1),fixture("b",1)] })
+    assert s.active == current
+    assert share(s).len() == 0
+    finish(mut s,Event { job: current, kind: "done", note: "", items: [fixture("b",1)] })
+    assert share(s) == ["small-b"]
+    consume(mut s,Event {job:0,kind:"shared",items:[fixture("small-b",1)],note:""})
+    assert share(s).len() == 0
+}
+
+test "manual mode and cancel all do not restart stopped jobs" {
+    let s = State { automatic: false }
+    enqueue(mut s,[fixture("a",1),fixture("b",1)],false)
+    assert begin(mut s).len() == 0
+    s.rows[1].selected = false
+    schedule(mut s)
+    assert begin(mut s) == ["a"]
+    cancel_all(mut s)
+    assert begin(mut s).len() == 0
+    assert s.rows.len() == 2
+    assert s.active == 0
+}
+
+test "mixed batches cannot be shared over a combined limit" {
+    let s = State {}
+    enqueue(mut s,[fixture("a",1),fixture("b",2)],false)
+    let _ = begin(mut s)
+    let current = s.active
+    finish(mut s,Event { job: current, kind: "done", note: "", items: [fixture("a",1000000),fixture("b",1000001)] })
+    assert selected_size(s) == 2000001
+    assert share(s).len() == 0
+    s.limit = 5
+    assert share(s) == ["small-a","small-b"]
+    assert size_label(1655068) == "1.66 MB"
+}
+
+test "the native event queue preserves Unicode, spaces and multiple file references" {
+    provide { Platform } {
+        assert action(ADD, ["/tmp/多 two.png","/tmp/b.pdf"], 0, false)
+        let e = poll()
+        assert e is .Some(_)
+        if e is .Some(evt) {
+            assert evt.kind == "added"
+            assert evt.items.len() == 2
+            assert evt.items[0].title == "多 two.png"
+            assert evt.items[1].path == "/tmp/b.pdf"
+        }
+    }
+}
+
+test "full queue and busy controls can be mounted offscreen" {
+    provide { ui.WindowHost } {
+        let r = ui.app.Runner.open_headless<u64, Msg>(.Scale1x)
+        defer r.close()
+        let s = State {collect:true,replace:true}
+        for i in 0..64u64 { enqueue(mut s,[fixture("$i.jpg",5)],true) }
+        enqueue(mut s,[fixture("too many",1)],true)
+        assert s.rows.len() == 64
+        let _ = begin(mut s)
+        assert r.next(mut s, shell,
+            { _win, state, mut v => draw(state, mut v) },
+            { mut _state, move _msg, mut _cmds => {} })
+        assert r.is_open(1u64)
+    }
+}
+
+test "ready files are not exported after a failed refit" {
+    let s = State {}
+    enqueue(mut s,[fixture("photo",42)],false)
+    let _ = begin(mut s)
+    finish(mut s,Event {job:s.active,kind:"done",items:[fixture("photo",42)],note:""})
+    assert share(s).len() == 1
+    schedule(mut s)
+    assert share(s).len() == 0
+    let _ = begin(mut s)
+    finish(mut s,Event {job:s.active,kind:"failed",items:[],note:"Source missing"})
+    assert s.note == "Source missing"
+    assert s.active == 0 && share(s).len() == 0
+}
+
+test "a later drop selects only its own batch and keeps earlier results" {
+    let s = State {}
+    enqueue(mut s,[fixture("older",7)],false)
+    let _ = begin(mut s)
+    finish(mut s,Event {job:s.active,kind:"done",items:[fixture("older",7)],note:""})
+    enqueue(mut s,[fixture("new",4)],false)
+    assert !s.rows[0].selected && s.rows[1].selected
+    assert s.rows[0].output == "small-older" && share(s).len() == 0
 }

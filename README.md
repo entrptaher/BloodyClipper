@@ -1,47 +1,70 @@
-# BloodyClipper
+<p align="center"><img src="assets/bloodyclipper.svg" width="82" height="82" alt=""></p>
+<h1 align="center">BloodyClipper</h1>
+<p align="center"><b>Copy a few files. Drag one drop into your draft.</b></p>
 
-<img src="assets/bloodyclipper.svg" width="80" height="80" alt="BloodyClipper drop">
+BloodyClipper is a local macOS compression tray built with [Blood](https://github.com/anomalyco/blood) and [Blood UI](https://github.com/anomalyco/blood/tree/v0.0.19/pkg/ui). Set one size limit for your attachments. Collect screenshots, photos, recordings, audio and PDFs while you work. Select the finished files and drag them into an app that accepts files.
 
-A first macOS desktop compressor built with [Blood](https://github.com/anomalyco/blood) and its [native UI packages](https://github.com/anomalyco/blood/tree/v0.0.19/pkg/ui). Pick a batch of files and give the whole set a size limit.
+<p align="center">
+  <img src="assets/tray.png" width="48%" alt="Empty BloodyClipper tray">
+  <img src="assets/results.png" width="48%" alt="Three selected attachments ready under 2 MB">
+</p>
 
-Blood owns the window, file selection, limit, process invocation and clipboard handoff. [RustyClipper](https://github.com/entrptaher/RustyClipper) provides the codecs, size fitting and file verification through its local CLI. The macOS bundle includes a local copy of that CLI and its media worker. The two apps share the same compression engine, so matching output sizes are expected.
+These images use the offscreen Blood renderer with example rows. The live app adds native window controls and a draggable drop beside the title.
 
-## Build a local macOS app
+## Your first batch
 
-Use an Apple Silicon Mac with macOS 15+, Xcode Command Line Tools, Blood 0.0.19 and a RustyClipper build that supports `compress --json --total`. The package lock pins the compiler-matched Blood libraries. Blood downloads them on first build.
+1. Drag files onto the window or the floating drop. Use **Add…** to browse or **Paste** for copied files, images and PDFs. New explicit batches become the selection. Earlier results stay in the tray.
+2. Choose a total limit from 1 to 100 MB and a quality setting. The default is 2 MB, Balanced. The limit counts file bytes in decimal MB. An email or chat service can add its own overhead.
+3. Auto-compress starts on. Turn it off to stage files, then check the ones to process and press Return. Each batch runs in the background. Limit, quality and automatic mode are saved on this Mac.
+4. A check on the drop means every selected result is ready and together they fit. Drag the drop beside the title or click **Float** and drag the floating drop. The list freezes when you press the mouse. An accepted copy clears its checkboxes. Check the receiving draft before you send.
+5. **Copy** puts all selected results on the clipboard. A single supported image can also paste as pixels. **Finder** reveals a result. The app keeps the original when the engine cannot usefully shrink it.
+
+**Collect** follows new clipboard items. It starts off at every launch. Background copies arrive unchecked, so a new copy cannot slip into your selection. If several finished results exceed the combined limit, select them and click **Fit** to try again from the originals. Press Return to recompress an existing selection after changing quality.
+
+**Copy back** is a separate opt-in while collecting. It can replace the latest clipboard batch only when every item got smaller and the board still matches that capture. Copying something else during compression leaves your newer clipboard alone. Very rapid changes between polls can be missed.
+
+## Window and queue
+
+| Action | Gesture |
+|---|---|
+| Browse, paste or copy | ⌘O, ⌘V or ⌘C |
+| Select or deselect all | ⌘A |
+| Collapse to the drop | Yellow button, Esc, Float or click the header drop |
+| Move the drop | Drag it when empty, or hold Option while dragging |
+| Reopen the tray | Click the floating drop or choose Open BloodyClipper from the menu bar |
+| Hide both surfaces | Red button or ⌘W |
+| Stop a batch | Cancel all or ⌘. |
+| Quit | ⌘Q |
+
+The tray holds 64 items. Cancel on a running row removes that item, stops the current engine group and queues the surviving members for a fresh fit. Cancel all stops active and queued jobs while keeping completed results. Clear empties the tray. Files already saved remain on disk.
+
+## Storage and privacy
+
+Files are processed locally. File inputs normally produce numbered `.small` copies beside the originals. Clipboard images and other raw payloads are staged in private temporary directories. The app periodically cleans these up after 24 hours. Save permanent copies before expiry. Clipboard monitoring ignores text, concealed, transient and app-generated clipboard items. The queue is in memory. Quitting loses unsaved queue state.
+
+## Build and verify
+
+Use Apple Silicon, macOS 15+, the Xcode command line tools, Blood 0.0.19 and a trusted [RustyClipper](https://github.com/entrptaher/RustyClipper) build that supports `compress --json --total`. Blood UI manages the tray and queue. AppKit supplies clipboard, file dragging and menu integration. The bundled RustyClipper engine and media worker handle compression.
 
 ```sh
 blood pkg fetch
 blood check
-blood test
 sh macos/package.sh /Applications/RustyClipper.app
-sh macos/check-package.sh
+sh macos/check.sh
 ```
 
-Pass the path to your own trusted RustyClipper build if it lives elsewhere. Set `BLOOD_ROOT` to the toolchain directory containing its license notices if you use a nonstandard Blood installation.
+Adjust the RustyClipper path if necessary. Set `BLOOD_ROOT` to the toolchain directory if it lives outside the default installation. Open `build/BloodyClipper.app` in Finder. The bundle includes both helpers and can be moved after packaging. It is ad hoc signed for local use. There is no notarized installer.
 
-Double-click **build/BloodyClipper.app** in Finder. Packaging copies the two engine executables into the bundle and ad hoc signs them and the app. The app resolves its bundled helper relative to its own executable. You can move the bundle after building. The smoke test verifies its signature and processes a generated JPEG from a relocated copy without opening a window.
-
-This build is for local testing. No binary is published. The package has no Developer ID signature or notarization. Review all dependency redistribution terms and notices before sharing a binary.
-
-## How to use it
-
-- **Choose files** accepts multiple files. **Paste files** reads copied file references from Finder.
-- Click **Total** to cycle between 2, 10 and 25 MB, then choose **Compress**. Outputs are written beside the originals using the engine’s naming rules.
-- **Copy results** puts the reported output paths on the clipboard as file references for pasting into a compatible app. **Clear** resets the selection and limit. Written files stay on disk.
-
-## Test without opening a window
+To process files without opening a window, pass their paths. This uses the same background worker with a 2 MB total and Balanced quality. It prints the byte totals and resulting paths to standard error. An original path can appear when the input was already small enough.
 
 ```sh
-./build/BloodyClipper.app/Contents/MacOS/BloodyClipper "$PWD/example.jpg" "$PWD/clip.mov"
+./build/BloodyClipper.app/Contents/MacOS/BloodyClipper Book.pdf Recording.mov Photo.jpg
 ```
 
-Passing paths runs the same batch code with a combined 2 MB cap, prints byte totals and result paths on standard error and exits with status 0 on success or 1 on failure. Use disposable fixtures because successful runs create files.
+A loose development binary uses `BLOODYCLIPPER_ENGINE` or searches PATH for `rustyclipper`. The packaged app uses its bundled engine.
 
-To run the loose executable instead, set `BLOODYCLIPPER_ENGINE` to the absolute path of the RustyClipper executable or put `rustyclipper` on PATH, then run `build/bloodyclipper`.
-
-Three Blood tests cover a headless window mount, bundle-relative executable lookup and invalidation of stale results. Native picker and clipboard interaction still need live testing. This early version waits synchronously for the engine. There is no background queue, drag-and-drop or automatic clipboard monitoring yet.
+The checks exercise queue state, private pasteboards, cancellation and requeueing, drag payloads, and a relocated bundle. The live Finder picker and drops into third-party chats require interactive verification.
 
 ## Dependencies
 
-[Blood and Blood UI](BLOOD-LICENSE.txt) are MIT-licensed. See Blood’s [third-party notices](https://github.com/anomalyco/blood/blob/v0.0.19/THIRD-PARTY-NOTICES.md). The original BloodyClipper artwork comes from [RustyClipper commit 1c543bd](https://github.com/entrptaher/RustyClipper/blob/1c543bd95cde7aef30fbb2933f035f7d1ae49a92/assets/bloodyclipper.svg). The packaging script copies the engine’s license and notice files from its Resources directory.
+[Blood and Blood UI](BLOOD-LICENSE.txt) are MIT-licensed. See Blood’s [third-party notices](https://github.com/anomalyco/blood/blob/v0.0.19/THIRD-PARTY-NOTICES.md). The [original drop artwork](https://github.com/entrptaher/RustyClipper/blob/1c543bd95cde7aef30fbb2933f035f7d1ae49a92/assets/bloodyclipper.svg) comes from this project's earlier design. The packaging script copies available dependency notices. Review redistribution terms before distributing a binary.

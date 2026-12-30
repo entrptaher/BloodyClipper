@@ -1,0 +1,54 @@
+namespace bloodyclipper
+
+pub extern service Platform {
+    fn wait() = "bc_wait"
+    fn poll() -> u64 = "bc_poll"
+    fn take(mut out: [u8]) -> u64 = "bc_take"
+    fn submit(engine: [u8], paths: [u8], limit: [u8], quality: [u8], id: u64) -> i32 = "bc_submit"
+    fn action(code: u32, items: [u8], count: u64, busy: u32) -> i32 = "bc_action"
+}
+
+const PASTE: u32 = 1u32
+const COPY: u32 = 2u32
+const COMPACT: u32 = 3u32
+const ADD: u32 = 5u32
+const COLLECT: u32 = 6u32
+const REPLACE: u32 = 7u32
+const CANCEL: u32 = 8u32
+const SYNC: u32 = 9u32
+
+@derive(std.Json)
+struct Entry { path: str, title: str, result: str, bytes: u64, detail: str, before: u64 = 0 }
+@derive(std.Json)
+struct Event { kind: str, job: u64, items: Vec<Entry>, note: str }
+
+fn poll() -> Option<Event> needs { Platform } {
+    let n = Platform.poll()
+    if n == 0 { return .None }
+    let buf = std.bytes.Bytes.zeroed(n)
+    let dst: [u8] = buf.slice_mut(0u64, n)
+    if Platform.take(mut dst) != n { return .None }
+    try {
+        let text = std.bytes.to_str(buf.view_of())?
+        .Some(std.json.decode<Event>(text)?)
+    } catch { _ => .Some(Event { kind: "notice", job: 0, items: [], note: "Could not read the desktop event" }) }
+}
+
+fn encode_paths(files: Vec<str>) -> std.bytes.Bytes {
+    let raw = std.bytes.Bytes.with_capacity(512u64)
+    for i in 0..files.len() {
+        if i > 0 { raw.push_byte(0u8) }
+        raw.push_str(files[i])
+    }
+    raw
+}
+
+fn action(code: u32, files: Vec<str>, count: u64, flag: bool) -> bool needs { Platform } {
+    let payload = encode_paths(files)
+    Platform.action(code, payload.view_of(), count, if flag { 1u32 } else { 0u32 }) == 1i32
+}
+
+const LIMIT_MENU: u32 = 10u32
+const QUALITY_MENU: u32 = 11u32
+const SAVE_AUTO: u32 = 12u32
+const RESTORE: u32 = 13u32

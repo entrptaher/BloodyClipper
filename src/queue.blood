@@ -1,0 +1,181 @@
+namespace bloodyclipper
+
+@derive(Copy, Eq)
+enum Phase { Waiting, Pending, Running, Ready, Failed }
+
+struct Row {
+    id: u64
+    batch: u64
+    path: str
+    title: str
+    phase: Phase
+    selected: bool
+    output: str = ""
+    bytes: u64 = 0
+    detail: str = ""
+}
+
+struct State {
+    rows: Vec<Row> = []
+    serial: u64 = 0
+    active: u64 = 0
+    before: u64 = 0
+    limit: u64 = 2
+    quality: str = "balanced"
+    automatic: bool = true
+    collect: bool = false
+    replace: bool = false
+    note: str = ""
+    tick: u64 = 0
+}
+
+fn enqueue(mut s: State, items: Vec<Entry>, background: bool) {
+    if items.len() == 0 { return }
+    if s.rows.len() + items.len() > 64 {
+        s.note = "Tray full · remove files to make room"
+        return
+    }
+    let batch = s.serial + 1
+    if !background {
+        for i in 0..s.rows.len() { s.rows[i].selected = false }
+    }
+    for file in items {
+        s.serial += 1
+        s.rows.push(Row {
+            id: s.serial, batch, path: file.path.clone(), title: file.title.clone(),
+            phase: if s.automatic { .Pending } else { .Waiting },
+            selected: !background
+        })
+    }
+}
+
+fn count_selected(s: State) -> u64 {
+    let count = 0u64
+    for row in s.rows { if row.selected { count += 1 } }
+    count
+}
+
+fn selected_size(s: State) -> u64 {
+    let bytes = 0u64
+    for row in s.rows { if row.selected && row.phase == .Ready { bytes += row.bytes } }
+    bytes
+}
+
+// A drag is always the complete checked selection, never an accidental subset.
+fn share(s: State) -> Vec<str> {
+    let paths: Vec<str> = []
+    if selected_size(s) > s.limit * 1000000 { return paths }
+    for row in s.rows {
+        if row.selected {
+            if row.phase != .Ready || row.output == "" { return [] }
+            paths.push(row.output.clone())
+        }
+    }
+    paths
+}
+
+fn schedule(mut s: State) {
+    let batch = s.serial + 1
+    s.serial = batch
+    for i in 0..s.rows.len() {
+        if s.rows[i].selected && s.rows[i].phase != .Running {
+            s.rows[i].batch = batch
+            s.rows[i].phase = .Pending
+            s.rows[i].output = ""
+        }
+    }
+}
+
+fn begin(mut s: State) -> Vec<str> {
+    if s.active != 0 { return [] }
+    let paths: Vec<str> = []
+    let batch = 0u64
+    for i in 0..s.rows.len() {
+        if s.rows[i].phase == .Pending {
+            if batch == 0 { batch = s.rows[i].batch }
+            if s.rows[i].batch == batch {
+                paths.push(s.rows[i].path.clone())
+                s.rows[i].phase = .Running
+            }
+        }
+    }
+    if paths.len() > 0 {
+        s.serial += 1
+        s.active = s.serial
+    }
+    paths
+}
+
+fn fail_batch(mut s: State) {
+    for i in 0..s.rows.len() {
+        if s.rows[i].phase == .Running { s.rows[i].phase = .Failed }
+    }
+    s.active = 0
+}
+
+fn finish(mut s: State, e: Event) {
+    if e.job == 0 || e.job != s.active { return }
+    if e.kind == "failed" {
+        fail_batch(mut s)
+        s.note = e.note.clone()
+        return
+    }
+    let n = 0u64
+    for row in s.rows {
+        if row.phase == .Running {
+            if n >= e.items.len() || e.items[n].path != row.path || e.items[n].result == "" {
+                fail_batch(mut s)
+                s.note = "Batch failed · check files or raise limit"
+                return
+            }
+            n += 1
+        }
+    }
+    if n != e.items.len() || e.kind != "done" {
+        fail_batch(mut s)
+        s.note = "Couldn’t compress this batch"
+        return
+    }
+    let j = 0u64
+    s.before = 0
+    for i in 0..s.rows.len() {
+        if s.rows[i].phase == .Running {
+            s.rows[i].phase = .Ready
+            s.rows[i].output = e.items[j].result.clone()
+            s.rows[i].detail = e.items[j].detail.clone()
+            s.rows[i].bytes = e.items[j].bytes
+            s.before += e.items[j].before
+            j += 1
+        }
+    }
+    s.active = 0
+    s.note = e.note.clone()
+}
+
+fn remove_one(mut s: State, id: u64) -> bool {
+    let index = s.rows.len()
+    for i in 0..s.rows.len() {
+        if s.rows[i].id == id { index = i }
+    }
+    if index == s.rows.len() { return false }
+    let stop = s.rows[index].phase == .Running
+    let _ = try s.rows.remove(index)
+    if stop {
+        s.active = 0
+        // The engine fits one group at a time. Refit the surviving members.
+        for i in 0..s.rows.len() {
+            if s.rows[i].phase == .Running { s.rows[i].phase = .Pending }
+        }
+    }
+    stop
+}
+
+fn cancel_all(mut s: State) {
+    s.active = 0
+    for i in 0..s.rows.len() {
+        if s.rows[i].phase == .Running || s.rows[i].phase == .Pending {
+            s.rows[i].phase = .Waiting
+        }
+    }
+    s.note = "Canceled · finished results kept"
+}

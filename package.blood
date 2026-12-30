@@ -1,6 +1,14 @@
 Package {
     name: "bloodyclipper"
     entry: "bloodyclipper.main"
+    ffi: Ffi {
+        symbols: ["bc_*"]
+        macos: Link {
+            c_sources: ["macos/Bridge.m", "macos/Clipboard.m", "macos/Drop.m", "macos/Worker.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
+            frameworks: ["AppKit", "Foundation", "QuartzCore", "ImageIO", "UniformTypeIdentifiers"]
+        }
+    }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }

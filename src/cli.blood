@@ -1,0 +1,46 @@
+namespace bloodyclipper
+
+// Resolve internally so Finder launches need neither PATH nor a fixed install location.
+fn bundled_engine(executable: str) -> Option<str> {
+    try {
+        let bin = std.path.parent(executable)?
+        if bin.ends_with(".app/Contents/MacOS") {
+            return .Some(std.path.join(bin, "rustyclipper"))
+        }
+        .None
+    } catch { _ => .None }
+}
+
+fn engine() -> str needs { std.sys.Env, std.sys.Process } {
+    let exe = try { std.sys.Process.self_path()? } catch { _ => "" }
+    if bundled_engine(exe) is .Some(helper) { return helper.clone() }
+
+    match std.sys.Env.var("BLOODYCLIPPER_ENGINE") {
+        .Some(p) => p
+        .None => "rustyclipper"
+    }
+}
+
+// File arguments bypass the window, preferences and system pasteboard.
+fn command(files: Vec<str>) -> u8 needs { Platform, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    let s = State {}
+    let _ = action(ADD, files, 0, false)
+    if poll() is .Some(event) { consume(mut s,event) }
+    if s.rows.len() != files.len() {
+        std.sys.Stdio.eprintln("Choose up to 64 supported files")
+        return 1
+    }
+    pump(mut s)
+    while s.active != 0 {
+        Platform.wait()
+        if poll() is .Some(event) { consume(mut s,event) }
+    }
+    let outputs = share(s)
+    if outputs.len() != files.len() {
+        std.sys.Stdio.eprintln(s.note)
+        return 1
+    }
+    std.sys.Stdio.eprintln("${s.before} B → ${selected_size(s)} B")
+    for path in outputs { std.sys.Stdio.eprintln(path) }
+    0
+}
