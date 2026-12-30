@@ -1,0 +1,136 @@
+namespace bloodyclipper
+
+@derive(std.Json)
+struct FileResult { output: Option<str>, published: bool }
+@derive(std.Json)
+struct Report { ok: bool, written: bool, before: u64, after: u64, files: Vec<FileResult> }
+
+@derive(Copy, Eq)
+enum Msg { Choose, Paste, Compress, Copy, Clear, Limit }
+struct State {
+    paths: Vec<str> = []
+    outputs: Vec<str> = []
+    limit: str = "2MB"
+    status: str = "Images, videos, audio and PDFs"
+}
+
+fn engine() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("BLOODYCLIPPER_ENGINE") {
+        .Some(p) => p
+        .None => "rustyclipper"
+    }
+}
+
+fn compress(mut s: State) needs { std.sys.Process, std.sys.Env } {
+    if s.paths.len() == 0 { return }
+    s.outputs = []
+    let cmd = std.sys.command(engine())
+    cmd.args = ["compress", "--json", "--total", s.limit.clone(), "--"]
+    for p in s.paths { cmd.args.push(p.clone()) }
+    try {
+        let run = std.sys.Process.run_status(cmd)?
+        let r = std.json.decode<Report>(run.stdout)?
+        if run.status != std.sys.Exit.Code(0u8) || !r.ok || !r.written || r.files.len() != s.paths.len() {
+            s.status = "Batch did not fit. Check files or raise the limit."
+            return
+        }
+        for f in r.files {
+            if f.published {
+                if f.output is .Some(path) { s.outputs.push(path.clone()) }
+            }
+        }
+        if s.outputs.len() != s.paths.len() {
+            s.outputs = []
+            s.status = "Incomplete output. Check files."
+            return
+        }
+        s.status = "${r.before} B → ${r.after} B"
+    } catch {
+        std.sys.IoError { .. } => s.status = "Check BLOODYCLIPPER_ENGINE"
+        std.json.Bad { .. } => s.status = "No report. Check the engine and inputs."
+    }
+}
+
+fn set_files(mut s: State, move files: Vec<str>) {
+    s.outputs = []
+    s.paths = move files
+    s.status = if s.paths.len() == 0 { "No file references found" } else { "Originals stay untouched" }
+}
+
+fn on(mut s: State, move msg: Msg) needs { ui.desktop.Host, std.sys.Process, std.sys.Env } {
+    try {
+        match move msg {
+            .Choose => {
+                let paths = ui.desktop.open_files(ui.desktop.OpenFileOptions { allows_multiple: true })?
+                if paths is .Some(files) { set_files(mut s, files.clone()) }
+            }
+            .Paste => set_files(mut s, ui.desktop.clipboard_read_files()?)
+            .Compress => compress(mut s)
+            .Copy => {
+                if s.outputs.len() > 0 {
+                    ui.desktop.clipboard_write_files(s.outputs)?
+                    s.status = "Copied to clipboard"
+                }
+            }
+            .Clear => s = State {}
+            .Limit => {
+                s.limit = if s.limit == "2MB" { "10MB" } else if s.limit == "10MB" { "25MB" } else { "2MB" }
+                s.outputs = []
+                s.status = "One limit for the whole selection"
+            }
+        }
+    } catch { ui.desktop.Error.Failed { .. } => s.status = "Desktop action failed"
+        _ => s.status = "Desktop action unavailable" }
+}
+
+fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let bg = v.style(ui.Style { bg: .Some(rgb(0x190F16u32)) })
+    let card = v.style(ui.Style { bg: .Some(rgb(0x331522u32)), border_w: 1.0, border: .Some(rgb(0x713145u32)), radius: 19.0 })
+    let heading = v.style(ui.Style { color: .Some(rgb(0xFFF4F4u32)), font: ui.Font { face: ui.FACE_BOLD, size_pt: 21.0 } })
+    let accent = v.style(ui.Style { bg: .Some(rgb(0xCA123Du32)), hover_bg: .Some(rgb(0xED234Du32)), radius: 11.0, color: .Some(rgb(0xFFFFFFu32)) })
+    let quiet = v.style(ui.Style { bg: .Some(rgb(0x41212Fu32)), radius: 11.0, color: .Some(rgb(0xFFD4DCu32)) })
+    v.col("root", ui.Box { h: .Fill, style: bg, gap: 14.0 }.with_pad_all(18.0)) { mut v =>
+        v.row("head",ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+            v.label_styled("BloodyClipper",heading)
+            v.spacer("stretch",.Fill,.Hug)
+            v.button_box("cap","Total · ${s.limit}",.Fixed(120.0),.Fixed(34.0),quiet,Msg.Limit)
+        }
+        v.col("panel",ui.Box { style: card, h: .Fill, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
+            v.system_symbol("drop","drop.fill",61.0,48.0,5u8,.Color(rgb(0xFF315Au32)))
+            let n = s.paths.len()
+            let title = if n == 0 { "Choose files to shrink" } else if s.outputs.len() == n { "$n ready" } else { "$n selected" }
+            v.label_styled(title,heading)
+            v.label(s.status)
+        }
+        v.row("actions",ui.Box { gap: 9.0 }) { mut v =>
+            if s.paths.len() == 0 {
+                v.button_box("paste","Paste files",.Fill,.Fixed(42.0),quiet,Msg.Paste)
+                v.button_box("open","Choose files…",.Fill,.Fixed(42.0),accent,Msg.Choose)
+            } else {
+                v.button_box("clear","Clear",.Fill,.Fixed(42.0),quiet,Msg.Clear)
+                if s.outputs.len() > 0 {
+                    v.button_box("copy","Copy results",.Fill,.Fixed(42.0),accent,Msg.Copy)
+                } else {
+                    v.button_box("go","Compress",.Fill,.Fixed(42.0),accent,Msg.Compress)
+                }
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+        let s = State {}
+        let files = std.os.args()
+        if files.len() > 0 {
+            set_files(mut s, move files)
+            compress(mut s)
+            std.sys.Stdio.eprintln(s.status)
+            if s.outputs.len() == 0 { return 1 }
+            for path in s.outputs { std.sys.Stdio.eprintln(path) }
+            return 0
+        }
+        ui.app.run("BloodyClipper", 438.0, 318.0, move s, draw, |mut s, move msg, mut _cmds| { on(mut s, move msg) })
+    }
+}

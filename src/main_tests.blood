@@ -1,0 +1,23 @@
+namespace bloodyclipper
+
+test "new batch invalidates previously shareable results" {
+    let s = State { paths: ["old.pdf"], outputs: ["old.small.pdf"] }
+    set_files(mut s, ["a.png", "b.mov"])
+    assert s.outputs.len() == 0
+    assert s.paths.len() == 2
+}
+
+test "desktop shell mounts with no foreground window" {
+    provide { ui.WindowHost } {
+        let r = ui.app.Runner.open_headless<u64, Msg>(.Scale1x)
+        defer r.close()
+        let s = State {}
+        assert r.next(
+            mut s,
+            { _s, mut sh => { sh.window(1u64, "BloodyClipper", 438.0, 318.0) } },
+            { _win, state, mut v => { draw(state, mut v) } },
+            { mut _state, move _msg, mut _cmds => {} },
+        )
+        assert r.is_open(1u64)
+    }
+}
