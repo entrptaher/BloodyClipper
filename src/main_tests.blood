@@ -21,3 +21,10 @@ test "desktop shell mounts with no foreground window" {
         assert r.is_open(1u64)
     }
 }
+
+test "bundled engine follows the app when moved" {
+    assert bundled_engine("/My Apps/Clipper.app/Contents/MacOS/BloodyClipper") ==
+        .Some("/My Apps/Clipper.app/Contents/MacOS/rustyclipper")
+    assert bundled_engine("/build/bloodyclipper") is .None
+    assert bundled_engine("") is .None
+}

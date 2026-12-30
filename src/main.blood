@@ -14,7 +14,21 @@ struct State {
     status: str = "Images, videos, audio and PDFs"
 }
 
-fn engine() -> str needs { std.sys.Env } {
+// Resolve internally so Finder launches need neither PATH nor a fixed install location.
+fn bundled_engine(executable: str) -> Option<str> {
+    try {
+        let bin = std.path.parent(executable)?
+        if bin.ends_with(".app/Contents/MacOS") {
+            return .Some(std.path.join(bin, "rustyclipper"))
+        }
+        .None
+    } catch { _ => .None }
+}
+
+fn engine() -> str needs { std.sys.Env, std.sys.Process } {
+    let exe = try { std.sys.Process.self_path()? } catch { _ => "" }
+    if bundled_engine(exe) is .Some(helper) { return helper.clone() }
+
     match std.sys.Env.var("BLOODYCLIPPER_ENGINE") {
         .Some(p) => p
         .None => "rustyclipper"
