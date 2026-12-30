@@ -20,7 +20,7 @@ done
 export MACOSX_DEPLOYMENT_TARGET=15.0
 # job.rs uses OUT_DIR as a fallback only outside an application bundle.
 target="$PWD/build/lean-target"
-OUT_DIR="$target/release" cargo build --locked --release --manifest-path "$stage/Cargo.toml" --target-dir "$target"
+OUT_DIR="$target/release" cargo build --locked --release --features parallel-batch --manifest-path "$stage/Cargo.toml" --target-dir "$target"
 /usr/bin/strip -o "$contents/MacOS/rustyclipper" "$target/release/rustyclipper"
 
 # Reuse the matching media helper and notices when available. A source-only

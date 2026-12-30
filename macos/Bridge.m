@@ -3,6 +3,9 @@
 #import <AppKit/AppKit.h>
 #import <stdint.h>
 #include <string.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 void BCInstallDrop(void);
 void BCCompact(void);
@@ -21,6 +24,44 @@ static BOOL copyBack;
 static NSUInteger currentJob;
 static NSArray *currentPaths;
 
+// Main-thread-only. One byte denotes a nonempty queue, regardless of burst
+// size. Blood watches the read end using AppKit's one-shot dispatch source.
+static int wakeRead = -1, wakeWrite = -1;
+static BOOL waiting;
+static void signalEvents(void) {
+    if (wakeWrite >= 0) {
+        while (write(wakeWrite, "!", 1) == -1 && errno == EINTR) {}
+    }
+    if (waiting) CFRunLoopStop(CFRunLoopGetMain());
+}
+
+int32_t bc_events_fd(void) {
+    if (wakeRead >= 0) return wakeRead;
+    int fds[2];
+    if (pipe(fds) < 0) return -1;
+    for (int i=0; i<2; ++i) {
+        if (fcntl(fds[i], F_SETFD, FD_CLOEXEC) < 0 ||
+            fcntl(fds[i], F_SETFL, O_NONBLOCK) < 0) {
+            close(fds[0]); close(fds[1]);
+            return -1;
+        }
+    }
+    wakeRead = fds[0];
+    wakeWrite = fds[1];
+    if (events.count) signalEvents();
+    return wakeRead;
+}
+
+void bc_close_events(void) {
+    if (wakeWrite >= 0) close(wakeWrite);
+    if (wakeRead >= 0) close(wakeRead);
+    wakeRead = wakeWrite = -1;
+}
+
+void bc_mounted(void) {
+    @autoreleasepool { BCInstallDrop(); }
+}
+
 static NSString *shortName(NSString *name) {
     if (name.length <= 24) return name;
     NSRange a = [name rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 15)];
@@ -32,7 +73,10 @@ static void post(NSString *kind, NSUInteger job, NSArray *items, NSString *note)
     NSData *data = [NSJSONSerialization dataWithJSONObject:@{
         @"kind":kind, @"job":@(job), @"items":items, @"note":note
     } options:0 error:nil];
-    if (data) [events addObject:data];
+    if (data) {
+        [events addObject:data];
+        if (events.count == 1) signalEvents();
+    }
 }
 static NSDictionary *entry(NSString *path, NSString *result, NSNumber *bytes, NSString *detail) {
     return @{@"path":path, @"title":shortName(path.lastPathComponent),
@@ -125,14 +169,13 @@ int32_t bc_submit(const uint8_t *exe,uint64_t e,const uint8_t *items,uint64_t n,
 
 uint64_t bc_poll(void) {
     @autoreleasepool {
-        BCInstallDrop();
         static NSTimeInterval nextSweep;
         NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
         if (now >= nextSweep) {
             nextSweep = now + 3600;
             BCCleanupClipboardFiles();
         }
-        if (collecting) {
+        if (collecting && !events.count) {
             NSArray *batch = BCPaste(YES);
             if (batch.count) incoming(batch,YES);
         }
@@ -144,6 +187,10 @@ uint64_t bc_take(uint8_t *bytes, uint64_t n) {
     if (!data || data.length != n) return 0;
     memcpy(bytes,data.bytes,n);
     [events removeObjectAtIndex:0];
+    if (!events.count && wakeRead >= 0) {
+        char token;
+        while (read(wakeRead, &token, 1) == -1 && errno == EINTR) {}
+    }
     return n;
 }
 
@@ -221,7 +268,11 @@ int32_t bc_action(uint32_t action,const uint8_t *bytes,uint64_t n,uint64_t count
 // Pump the main queue for the process completion, never a busy wait.
 void bc_wait(void) {
     @autoreleasepool {
-        if (!events.count)
-            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+        if (events.count || !currentJob) return;
+        // Completion arrives on the main dispatch queue. Let it run and
+        // stop this invocation from post(), without waiting out a fixed slice.
+        waiting = YES;
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 3600, true);
+        waiting = NO;
     }
 }

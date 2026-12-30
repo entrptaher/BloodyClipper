@@ -1,14 +1,14 @@
 # BloodyClipper vs. RustyClipper
 
-**BloodyClipper used 69.21% fewer app bytes. Both apps produced a 1.66 MB batch.** These figures are from the signed Apple silicon builds on 30 December 2026.
+**BloodyClipper used 69.20% fewer app bytes. Both apps produced a 1.66 MB batch.** These figures are from the signed Apple silicon builds on 30 December 2026.
 
 | Measured in bytes | RustyClipper | BloodyClipper |
 |---|---:|---:|
-| App executable | 11,766,224 | 1,683,968 |
-| Additional file-only helper | Included above | 683,472 |
+| App executable | 11,766,224 | 1,684,464 |
+| Additional file-only helper | Included above | 683,504 |
 | Media worker | 612,848 | 612,848 |
 | Resources, signatures and info | 1,356,713 | 1,249,265 |
-| **Complete signed app** | **13,735,785** | **4,229,553** |
+| **Complete signed app** | **13,735,785** | **4,230,081** |
 
 The measurement sums the lengths of all regular files inside each .app, skipping symbolic links. It includes icons, notices, helpers and signatures. Decimal MB here describes file bytes. Filesystem allocation, download size and RAM are different measurements. [Per-file counts and fixture hashes](bundle-report.json)
 
@@ -25,7 +25,20 @@ We used byte-matched copies of three generated files, Balanced quality, a 2,000,
 | JPEG | 1,038,753 | 495,767 | 495,767 |
 | **Total** | **12,509,746** | **1,655,068** | **1,655,068** |
 
-The JPEG hashes matched. The rendered PDF pages and decoded video frames matched in a separate check. The PDF and MP4 containers had different hashes. This test does not rank launch latency, runtime or general image quality.
+The JPEG hashes matched. The rendered PDF pages and decoded video frames matched in a separate check. The PDF and MP4 containers had different hashes. The output check covers only these samples.
+
+## Complete batch timing
+
+On an Apple silicon Mac mini (Mac16,10), the updated Blood app completed the batch in **955 ms median** versus **972 ms** for RustyClipper. Each executable ran once to warm up, then eight times in alternating order, using fresh copies per trial. Wall time starts before launching the executable and ends after it exits. Copying inputs, decoding results and checking the files were outside the timer.
+
+| Application | Median | Range | Batch result |
+|---|---:|---:|---:|
+| RustyClipper | 972.45 ms | 965.27–1,009.94 ms | 1,655,068 B |
+| BloodyClipper | 954.75 ms | 946.83–1,011.60 ms | 1,655,068 B |
+
+The median difference is 17.7 ms, about 1.8%. Blood finished first in seven pairs. Both can vary by more than this margin. This is a short local observation, not a general speed ranking. [All measurements and decoded output digests](latency.json)
+
+The production RustyClipper CLI ran serially. The lean Blood package turns on the shared engine's optional parallel-batch feature. It overlaps small still images with another job, then joins the workers before fitting and publishing the selection. The GUI and its entry-point latency were outside this comparison.
 
 ## Reproduce
 

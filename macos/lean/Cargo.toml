@@ -11,6 +11,9 @@ name = "rustyclipper"
 path = "main.rs"
 test = false
 
+[features]
+parallel-batch = []
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

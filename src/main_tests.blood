@@ -137,3 +137,17 @@ test "a later drop selects only its own batch and keeps earlier results" {
     assert !s.rows[0].selected && s.rows[1].selected
     assert s.rows[0].output == "small-older" && share(s).len() == 0
 }
+
+test "native queue uses one fd across clipboard and job transitions" {
+    let sh = ui.app.Shell.new<u64, Msg>()
+    let s = State {}
+    subscribe(s, mut sh, 7i32)
+    assert sh.fd_len() == 1
+    s.collect = true
+    s.active = 1
+    subscribe(s, mut sh, 7i32)
+    assert sh.fd_len() == 1
+    sh.clear()
+    subscribe(s, mut sh, -1i32)
+    assert sh.fd_len() == 0
+}

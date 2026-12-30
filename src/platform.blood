@@ -1,6 +1,9 @@
 namespace bloodyclipper
 
 pub extern service Platform {
+    fn events_fd() -> i32 = "bc_events_fd"
+    fn close_events() = "bc_close_events"
+    fn mounted() = "bc_mounted"
     fn wait() = "bc_wait"
     fn poll() -> u64 = "bc_poll"
     fn take(mut out: [u8]) -> u64 = "bc_take"

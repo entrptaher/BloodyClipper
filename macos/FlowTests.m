@@ -4,11 +4,20 @@
 #import "Clipboard.m"
 #import "Bridge.m"
 #include <assert.h>
+#include <poll.h>
 
 void BCInstallDrop(void) {}
 void BCCompact(void) {}
 void BCHide(void) {}
-void BCUpdateDrop(NSArray<NSString *> *files, NSInteger count, BOOL busy) {}
+void BCUpdateDrop(NSArray<NSString *> *files, NSInteger count, BOOL busy) {
+    (void)files; (void)count; (void)busy;
+}
+
+static BOOL readable(int fd) {
+    struct pollfd watch = {.fd=fd, .events=POLLIN};
+    assert(poll(&watch,1,0) >= 0);
+    return (watch.revents & POLLIN) != 0;
+}
 
 static NSDictionary *nextEvent(void) {
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:12];
@@ -66,6 +75,18 @@ int main(int argc, const char **argv) {
         BCShared(@[output]);
         NSDictionary *sent = nextEvent();
         assert([sent[@"kind"] isEqual:@"shared"] && [sent[@"items"][0][@"path"] isEqual:output]);
+        // CLI completion above used the run loop alone. Desktop bursts share
+        // one wake token until the final queued event has actually been taken.
+        BCReceiveFiles(@[source]);
+        int fd = bc_events_fd();
+        assert(fd >= 0 && fd == bc_events_fd() && readable(fd));
+        assert(fcntl(fd, F_GETFD) & FD_CLOEXEC);
+        BCShared(@[output]);
+        assert([nextEvent()[@"kind"] isEqual:@"added"] && readable(fd));
+        assert([nextEvent()[@"kind"] isEqual:@"shared"] && !readable(fd));
+        BCReceiveFiles(@[source]);
+        assert(readable(fd) && [nextEvent()[@"kind"] isEqual:@"added"] && !readable(fd));
+        bc_close_events();
         [testBoard releaseGlobally];
         puts("Private clipboard → worker → copy-back → handoff checks passed.");
     }

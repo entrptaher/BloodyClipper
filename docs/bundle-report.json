@@ -34,15 +34,16 @@
         "bytes": 565006,
         "sha256": "b3dbcdb5d558769424470df64b651db9b2abc11752824c6ca671270f96930940"
       }
-    }
+    },
+    "initial_fixture_hash_note": "File hashes from the first lean build comparison. See latency.json for the new run and content hashes."
   },
   "BloodyClipper": {
-    "bundle_bytes": 4229553,
+    "bundle_bytes": 4230081,
     "files": {
       "Contents/Helpers/MediaWorker": 612848,
       "Contents/Info.plist": 888,
-      "Contents/MacOS/BloodyClipper": 1683968,
-      "Contents/MacOS/rustyclipper": 683472,
+      "Contents/MacOS/BloodyClipper": 1684464,
+      "Contents/MacOS/rustyclipper": 683504,
       "Contents/Resources/BLOOD-LICENSE.txt": 1064,
       "Contents/Resources/BloodyClipper.icns": 1215499,
       "Contents/Resources/THIRD-PARTY-NOTICES.md": 24456,
@@ -75,6 +76,7 @@
         "bytes": 565006,
         "sha256": "b5c3009e6cf4df133643ebb345b80937df991248fd0d328db3f80bde6ef1cae1"
       }
-    }
+    },
+    "initial_fixture_hash_note": "File hashes from the first lean build comparison. See latency.json for the new run and content hashes."
   }
 }

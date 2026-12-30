@@ -76,6 +76,8 @@ sh macos/package-lean.sh /path/to/RustyClipper
 sh macos/check-package.sh
 ```
 
+The parallel release needs RustyClipper source with the optional `parallel-batch` implementation in `src/cli.rs`. An older checkout such as the one linked above retains serial processing. Small images can run alongside another job in a capped batch. Desktop arrivals and completed batches now wake the tray immediately. Clipboard collection checks for changes every 100 ms while enabled.
+
 This builds the same `build/BloodyClipper.app` with a file-only helper. It stages six unmodified RustyClipper modules in a temporary build directory, uses [locked codec dependencies](macos/lean/Cargo.lock), and omits the second app's GUI and clipboard runtime. Blood supplies file paths, including for staged clipboard images. TIFF files still go through MediaWorker. The private raw clipboard conversion command and MCP server are outside this helper's scope.
 
 The script reuses an existing `target/RustyClipper.app/Contents/Helpers/MediaWorker` from the checkout when present. Ensure it matches the source. Otherwise it runs the checkout's Swift worker build script. Available license notices are copied into the bundle. The original `macos/package.sh` remains available if you only have an app bundle.

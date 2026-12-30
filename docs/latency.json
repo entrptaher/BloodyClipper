@@ -1,0 +1,59 @@
+{
+  "cap": 2000000,
+  "quality": "balanced",
+  "order": "alternating AB and BA after one warm-up per app",
+  "inputs": {
+    "Book.pdf": "d7704fdc365b499a2fa5013753db0f0fccec9b2ed3e689c0fd3719d78cf7df46",
+    "Recording.mov": "254fddf2cc39a9deb3323904a54b56defebc47fa05f81c8ef9e20e981911da36",
+    "Photo.jpg": "7640b4419b6ff95e0ed622365e84d4d6fb720c6146d7645da7251754653d753d"
+  },
+  "model": "Mac16,10",
+  "macOS": "27.2.1",
+  "RustyClipper": {
+    "bundle_bytes": 13735785,
+    "times_ms": [
+      976.6,
+      972.42,
+      975.43,
+      974.06,
+      972.47,
+      965.27,
+      969.45,
+      971.04
+    ],
+    "warmup_ms": 988.91,
+    "median_ms": 972.4449999999999
+  },
+  "BloodyClipper": {
+    "bundle_bytes": 4230081,
+    "times_ms": [
+      972.09,
+      952.47,
+      961.76,
+      946.83,
+      955.82,
+      952.58,
+      1011.6,
+      953.68
+    ],
+    "warmup_ms": 968.1,
+    "median_ms": 954.75
+  },
+  "outputs": {
+    "Book.small.pdf": {
+      "bytes": 594295,
+      "content_digest": [
+        "b678d93e1364c57e3b7842b76f1e5e45f8839402f9508308fde33ec1cf98a4c2",
+        "b4796420f7d17b387342c1f316f5189540f52363e2766ac693579aa9502abccd"
+      ]
+    },
+    "Recording.small.mp4": {
+      "bytes": 565006,
+      "content_digest": "5a175823d4cd158dce007f128ee5906402daabf3de5587e4284afe8a0e08d960"
+    },
+    "Photo.small.jpg": {
+      "bytes": 495767,
+      "content_digest": "2c25084f601b2c7c19f91451e84c5fd2e74fb10c7fa481082cffb18bf98cc4cb"
+    }
+  }
+}
