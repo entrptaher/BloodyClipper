@@ -6,8 +6,8 @@ pub fn main() -> u8 {
             let saved = State {}
             let _ = action(RESTORE,[],0,false)
             while poll() is .Some(e) { consume(mut saved,e) }
-            assert saved.quality == "small" && saved.limit == 1
-            std.sys.Stdio.eprintln("Reloaded Smaller and 1 MB in a fresh process")
+            assert saved.quality == "smart" && saved.limit == 20000000 && saved.per_file
+            std.sys.Stdio.eprintln("Reloaded Smart and Email (20 MB each) in a fresh process")
             return 0u8
         }
         let r = ui.app.Runner.open_headless<u64,Msg>(.Retina2x)
@@ -15,8 +15,8 @@ pub fn main() -> u8 {
         let s = State {}
         let n = 916u64*608*4
         let pixels = std.bytes.Bytes.zeroed(n)
-        let xs: [i64;10] = [276,422,367,283,156,400,381,312,182,268]
-        let ys: [i64;10] = [241,76,116,76,182,76,182,76,116,216]
+        let xs: [i64;10] = [276,422,368,287,271,193,400,355,319,217]
+        let ys: [i64;10] = [241,76,214,76,113,168,76,123,76,195]
         for frame in 0..300u64 {
             let i = frame / 30
             let prev = if i > 0 { i-1 } else { 0u64 }
@@ -25,7 +25,7 @@ pub fn main() -> u8 {
             let d = t*t*(48-2*t)
             let x = xs[prev]+(xs[i]-xs[prev])*d/4096
             let y = ys[prev]+(ys[i]-ys[prev])*d/4096
-            let kind = if step == 18 && i > 0 && i < 9 { 4u64 } else if step == 21 && i > 0 && i < 9 { 5u64 } else { 3u64 }
+            let kind = if step == 18 && i > 0 && i < 10 { 4u64 } else if step == 21 && i > 0 && i < 10 { 5u64 } else { 3u64 }
             if frame > 0 {
                 let _ = ui.WindowHost.post_event(r.window_handle(1u64),kind,0,x*16,y*16)
             }
@@ -40,12 +40,13 @@ pub fn main() -> u8 {
             try { std.sys.Fs.write_atomic("frames/$frame.bgra",pixels.view_of())? } catch { _ => return 2u8 }
             std.sys.Stdio.eprintln("$frame $x $y $kind ${s.quality} ${s.limit}")
             if step == 29 {
-                if i == 1 || i == 5 { assert s.picker == .Quality }
-                if i == 3 || i == 7 { assert s.picker == .Size }
-                if i == 2 { assert s.quality == "high" && s.picker == .Closed }
-                if i == 4 { assert s.limit == 25 && s.picker == .Closed }
-                if i == 6 { assert s.quality == "small" && s.picker == .Closed }
-                if i == 8 { assert s.limit == 1 && s.picker == .Closed }
+                if i == 1 || i == 6 { assert s.picker == .Quality }
+                if i == 3 || i == 8 { assert s.picker == .Size }
+                if i == 2 { assert s.quality == "aggressive" && s.picker == .Closed }
+                if i == 4 { assert s.per_file && s.picker == .Size }
+                if i == 5 { assert s.limit == 10000000 && s.picker == .Closed }
+                if i == 7 { assert s.quality == "smart" && s.picker == .Closed }
+                if i == 9 { assert s.limit == 20000000 && s.picker == .Closed }
             }
         }
         0u8

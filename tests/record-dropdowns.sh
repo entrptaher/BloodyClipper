@@ -13,7 +13,7 @@ sed '/^pub fn main()/,$d' src/main.blood > driver
 cat driver "$repo/tests/dropdowns.blood.in" >src/main.blood
 blood pkg fetch
 blood build bloodyclipper.main -o check-dropdowns
-./check-dropdowns 2>trace.txt
+./check-dropdowns 2>trace.txt || { tail -12 trace.txt >&2; exit 1; }
 ./check-dropdowns verify
 clang -Wall -Wextra -Werror -fobjc-arc -framework Foundation -framework CoreGraphics "$repo/tests/Pointer.m" -o pointer
 ./pointer <trace.txt | ffmpeg -loglevel error -y -f rawvideo -pix_fmt bgra -s 916x608 -r 30 -i - -vf 'pad=1024:720:54:56:color=0x151218' -c:v libx264 -crf 14 -pix_fmt yuv420p -movflags +faststart dropdowns.mp4

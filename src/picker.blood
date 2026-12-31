@@ -1,74 +1,163 @@
 namespace bloodyclipper
 
-const SIZES: [u64;9] = [1,2,5,8,10,20,25,50,100]
-const QUALITIES: [str;3] = ["high","balanced","small"]
-const TITLES: [str;3] = ["High quality","Balanced","Smaller"]
+const SIZES: [u64;4] = [0,10000000,20000000,100000000]
+const DESTINATIONS: [str;4] = ["No limit","Chat","Email","Upload"]
+const QUALITIES: [str;3] = ["smart","lossless","aggressive"]
+const TITLES: [str;3] = ["Smart","Lossless","Aggressive"]
+const HINTS: [str;3] = ["Protect visible detail","Keep originals if needed","Favor smaller files"]
+
+// Up to three decimal places in MB. Use integer arithmetic to avoid rounding
+// the cap above the requested amount. A blank or invalid field never commits.
+fn custom_bytes(text: str) -> u64 {
+    parse_mb(text,text.len())
+}
+
+fn parse_mb(text: str, n: u64) -> u64 {
+    if n == 0 || n > 8 || n > text.len() { return 0 }
+    let number = 0u64
+    let decimal = false
+    let scale = 1000000u64
+    for i in 0..n {
+        let b = text.byte(i)
+        if b == 46 || b == 44 {
+            if decimal || i+1 == n { return 0 }
+            decimal = true
+        } else {
+            if b < 48 || b > 57 { return 0 }
+            if decimal { scale /= 10 }
+            number = number*10 + b.to_u64() - 48
+        }
+    }
+    if scale < 1000 || number*scale >= 10000000000 { 0 } else { number*scale }
+}
+
+fn limit_value(bytes: u64) -> str {
+    let whole = bytes/1000000
+    let fraction = bytes%1000000/1000
+    if fraction == 0 { return "$whole" }
+    let tenths = fraction/100
+    let hundredths = fraction/10%10
+    if fraction%10 != 0 { "$whole.$tenths$hundredths${fraction%10}" }
+    else if hundredths != 0 { "$whole.$tenths$hundredths" }
+    else { "$whole.$tenths" }
+}
 
 fn selected_index(s: State) -> u64 {
     if s.picker == .Size {
         for i in 0..SIZES.len() { if SIZES[i] == s.limit { return i } }
-    } else {
-        for i in 0..QUALITIES.len() { if QUALITIES[i] == s.quality { return i } }
+        return SIZES.len()
     }
-    1
+    for i in 0..QUALITIES.len() { if QUALITIES[i] == s.quality { return i } }
+    0
 }
 
-// Keep selection independent of keyboard focus until the user commits.
+fn save_choice(mut s: State) needs { Platform } {
+    Platform.save_setting(s.limit,if s.per_file { 1u32 } else { 0u32 },s.quality)
+    update_drop(s)
+}
+
 fn picker_event(mut s: State, msg: Msg) -> bool needs { Platform } {
     if msg == .Quality || msg == .Limit {
         let next: Picker = if msg == .Quality { .Quality } else { .Size }
         s.picker = if s.picker == next { .Closed } else { next }
         s.cursor = selected_index(s)
+        s.custom = if s.picker == .Size && s.cursor == SIZES.len() { limit_value(s.limit) } else { "" }
         s.navigating = false
         return true
     }
-    let n = if s.picker == .Size { SIZES.len() } else { QUALITIES.len() }
+    let n = if s.picker == .Size { SIZES.len()+1 } else { QUALITIES.len() }
     if msg is .Move { step } {
         s.cursor = (s.cursor+step)%n
         s.navigating = true
         return true
     }
+    if msg is .Scope { each } {
+        s.per_file = each
+        s.note = ""
+        save_choice(mut s)
+        return true
+    }
+    if msg is .Edit { value } {
+        s.custom = value.clone()
+        s.cursor = SIZES.len()
+        return true
+    }
     if msg is .Pick { index } {
         if index >= n || s.picker == .Closed { return true }
-        if index != selected_index(s) {
-            if s.picker == .Size {
-                s.limit = SIZES[index]
-                Platform.save_setting(s.limit,"")
-                s.note = ""
+        if s.picker == .Size {
+            if index == SIZES.len() {
+                let bytes = custom_bytes(s.custom)
+                if bytes == 0 { return true }
+                s.limit = bytes
             } else {
-                s.quality = QUALITIES[index].clone()
-                Platform.save_setting(0,s.quality)
-                s.note = if selection(s).exportable > 0 { "Press Return to recompress the selection" } else { "" }
+                s.limit = SIZES[index]
             }
-            s.picker = .Closed
-            update_drop(s)
+            s.note = ""
+        } else if index != selected_index(s) {
+            s.quality = QUALITIES[index].clone()
+            s.note = if selection(s).exportable > 0 { "Press Return to recompress the selection" } else { "" }
         }
+        s.picker = .Closed
+        save_choice(mut s)
+        return true
     }
     s.picker = .Closed
-    msg == .Dismiss || msg is .Pick { .. }
+    msg == .Dismiss
 }
 
-fn choice(mut v: ui.View<Msg>, p: Palette, i: u64, label: str, checked: bool, focus: bool, grid: bool) {
-    let bg = if focus { p.hover } else if checked { p.soft } else { p.bg }
-    let ink = if checked { p.accent } else { p.ink }
+fn option_row(mut v: ui.View<Msg>, p: Palette, i: u64, label: str, hint: str, selected: bool, focus: bool, quality: bool) {
+    let bg = if focus { p.hover } else if selected { p.soft } else { p.bg }
+    let ink = if selected { p.accent } else { p.ink }
     let tile = v.style(ui.Style { bg:.Some(rgb(bg)),hover_bg:.Some(rgb(p.hover)),pressed_bg:.Some(rgb(p.line)),radius:7.0 })
-    let text = v.style(face(12.5,checked,ink))
-    v.row_ix(i,ui.Box {style:tile,w:if grid { .Fixed(65.0) } else { .Fill },h:.Fixed(31.0),
-        align:.Center,justify:if grid { .Center } else { .Start },gap:6.0}.with_pad_xy(if grid { 0.0 } else { 9.0 },0.0)) { mut v =>
+    let text = v.style(face(12.5,selected,ink))
+    let quiet = v.style(face(11.5,false,p.muted))
+    v.row_ix(i,ui.Box {style:tile,h:.Fixed(if quality { 44.0 } else { 25.0 }),align:.Center,gap:6.0}.with_pad_xy(8.0,0.0)) { mut v =>
         v.on_click(.Pick { index:i })
-        v.describe(if checked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE },label)
-        if !grid {
-            if checked { v.system_symbol("selected","checkmark",15.0,12.0,2u8,.Color(rgb(p.accent))) }
-            else { v.spacer("left",.Fixed(15.0),.Hug) }
+        v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE },label)
+        if selected { v.system_symbol("selected","checkmark",15.0,12.0,2u8,.Color(rgb(p.accent))) }
+        else { v.spacer("left",.Fixed(15.0),.Hug) }
+        if quality {
+            v.col("details",ui.Box {gap:1.0}) { mut v =>
+                v.label_styled(label,text)
+                v.label_styled(hint,quiet)
+            }
+        } else {
+            v.label_styled(label,text)
+            v.spacer("gap",.Fill,.Hug)
+            v.label_styled(hint,quiet)
         }
-        v.label_styled(label,text)
     }
 }
 
-// Blood UI's overlay stack and input barrier keep the tray stationary.
-// All nine budgets fit even at the one-file height.
+fn limit_menu(mut v: ui.View<Msg>, s: State, p: Palette, sel: u64) {
+    v.row("scope",ui.Box {h:.Fixed(26.0),gap:3.0}) { mut v =>
+        for i in 0..2u64 {
+            let each = i == 1
+            let on = each == s.per_file
+            let tile = v.style(ui.Style {bg:.Some(rgb(if on { p.soft } else { p.bg })),hover_bg:.Some(rgb(p.hover)),radius:7.0})
+            let text = v.style(face(12.0,true,if on { p.accent } else { p.muted }))
+            v.row_ix(i,ui.Box {style:tile,h:.Fill,align:.Center,justify:.Center}) { mut v =>
+                v.on_click(.Scope { each })
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE },if each { "Per file" } else { "Combined" })
+                v.label_styled(if each { "Per file" } else { "Combined" },text)
+            }
+        }
+    }
+    for i in 0..SIZES.len() {
+        let amount = if i == 0 { "" } else { "${SIZES[i]/1000000} MB" }
+        option_row(mut v,p,i,DESTINATIONS[i],amount,sel == i,s.navigating && s.cursor == i,false)
+    }
+    let invalid = s.custom != "" && custom_bytes(s.custom) == 0
+    let field = v.style(ui.Style {bg:.Some(rgb(p.bg)),radius:7.0,border_w:1.0,
+        border:.Some(rgb(if invalid { p.accent } else { p.line })),..face(12.0,false,p.ink)}.with_pad_xy(7.0,6.0))
+    v.row("custom",ui.Box {h:.Fixed(28.0),gap:5.0,align:.Center}) { mut v =>
+        v.field("amount","Custom MB",s.custom,ui.FieldSpec {h:.Fixed(28.0),style:field}, |move value| .Edit { value:move value })
+        button(mut v,"set","Apply",.Pick {index:SIZES.len()},p)
+    }
+}
+
 fn picker_panel(mut v: ui.View<Msg>, s: State, p: Palette) {
-    let grid = s.picker == .Size
+    let size = s.picker == .Size
     let sel = selected_index(s)
     let shield = v.style(ui.Style {overlay:true,blocks_input:true})
     let surface = v.style(ui.Style {overlay:true,blocks_input:true,bg:.Some(rgb(p.bg)),radius:12.0,
@@ -76,12 +165,8 @@ fn picker_panel(mut v: ui.View<Msg>, s: State, p: Palette) {
     v.stack("picker",ui.Box {style:shield,w:.Fill,h:.Fill}) { mut v =>
         v.key(.Escape,ui.Mods {},.Dismiss)
         v.key(.Enter,ui.Mods {},.Pick { index:s.cursor })
-        v.key(.Down,ui.Mods {},.Move {step:if grid { 3 } else { 1 }})
-        v.key(.Up,ui.Mods {},.Move {step:if grid { 6 } else { 2 }})
-        if grid {
-            v.key(.Left,ui.Mods {},.Move {step:8})
-            v.key(.Right,ui.Mods {},.Move {step:1})
-        }
+        v.key(.Down,ui.Mods {},.Move {step:1})
+        v.key(.Up,ui.Mods {},.Move {step:if size { 4 } else { 2 }})
         v.rect("outside",ui.Box {w:.Fill,h:.Fill})
         v.on_click(.Dismiss)
         v.decorative()
@@ -89,23 +174,14 @@ fn picker_panel(mut v: ui.View<Msg>, s: State, p: Palette) {
             v.spacer("anchor",.Hug,.Fixed(95.0))
             v.row("align",ui.Box {h:.Hug}) { mut v =>
                 v.spacer("left",.Fill,.Hug)
-                v.col("menu",ui.Box {style:surface,gap:2.0,w:.Fixed(if grid { 209.0 } else { 148.0 }),h:.Hug}) { mut v =>
-                    if grid {
-                        for r in 0..3u64 {
-                            v.row_ix(r,ui.Box {gap:2.0,h:.Fixed(31.0)}) { mut v =>
-                                for c in 0..3u64 {
-                                    let i = r*3+c
-                                    choice(mut v,p,i,"${SIZES[i]} MB",sel == i,s.navigating && s.cursor == i,true)
-                                }
-                            }
-                        }
-                    } else {
+                v.col("menu",ui.Box {style:surface,gap:2.0,w:.Fixed(if size { 204.0 } else { 183.0 }),h:.Hug}) { mut v =>
+                    if size { limit_menu(mut v,s,p,sel) } else {
                         for i in 0..3u64 {
-                            choice(mut v,p,i,TITLES[i],sel == i,s.navigating && s.cursor == i,false)
+                            option_row(mut v,p,i,TITLES[i],HINTS[i],sel == i,s.navigating && s.cursor == i,true)
                         }
                     }
                 }
-                v.spacer("right",.Fixed(if grid { quality_width(s).to_f32()+20.0 } else { 14.0 }),.Hug)
+                v.spacer("right",.Fixed(if size { quality_width(s).to_f32()+20.0 } else { 14.0 }),.Hug)
             }
         }
     }

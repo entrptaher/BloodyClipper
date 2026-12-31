@@ -72,14 +72,14 @@ test "manual mode and cancel all do not restart stopped jobs" {
 }
 
 test "mixed batches cannot be shared over a combined limit" {
-    let s = State {}
+    let s = State {limit:2000000}
     enqueue(mut s,[fixture("a",1),fixture("b",2)],false)
     let _ = begin(mut s)
     let current = s.active
     finish(mut s,Event { job: current, kind: "done", note: "", items: [fixture("a",1000000),fixture("b",1000001)] })
     assert selected_size(s) == 2000001
     assert share(s).len() == 0
-    s.limit = 5
+    s.limit = 5000000
     assert share(s) == ["small-a","small-b"]
     assert size_label(1655068) == "1.66 MB"
 }
@@ -169,7 +169,7 @@ test "motion preference changes keep the tray and its message" {
 }
 
 test "the meter and sharing use the same byte boundary" {
-    let s = State {}
+    let s = State {limit:2000000}
     enqueue(mut s,[fixture("a",2000000),fixture("b",1)],false)
     let _ = begin(mut s)
     finish(mut s,Event { job:s.active, kind:"done", note:"", items:[fixture("a",2000000),fixture("b",1)] })
@@ -224,8 +224,8 @@ test "tray labels, padding and chevron activate the same controls" {
         let t = Targets {}
         click_target(mut t,385,76,.Quality)
         click_target(mut t,430,76,.Quality)
-        click_target(mut t,357,68,.Quality)
-        click_target(mut t,302,76,.Limit)
+        click_target(mut t,373,68,.Quality)
+        click_target(mut t,322,76,.Limit)
         click_target(mut t,430,27,.Settings)
         click_target(mut t,345,27,.Paste)
         click_target(mut t,30,76,.Auto)
@@ -252,7 +252,7 @@ test "selection totals match the actual handoff at every queue size" {
         assert stats.exportable == share(s).len()
         assert stats.bytes == selected_size(s) && stats.count == count_selected(s)
     }
-    s.limit = 5
+    s.limit = 5000000
     assert selection(s).exportable == 64
     s.rows[0].output = ""
     assert selection(s).exportable == 0
@@ -264,7 +264,7 @@ test "selection totals match the actual handoff at every queue size" {
 
 fn send_picker(mut r: ui.app.Runner<u64,Msg>, mut s: State, kind: u64, x: i64, y: i64) needs { ui.WindowHost, Platform } {
     if kind != 0 {
-        let scale = if kind == 7 { 1i64 } else { 16i64 }
+        let scale = if kind == 7 || kind == 8 { 1i64 } else { 16i64 }
         let _ = ui.WindowHost.post_event(r.window_handle(1u64),kind,0,x*scale,y*scale)
     }
     for i in 0..2u64 {
@@ -275,38 +275,82 @@ fn send_picker(mut r: ui.app.Runner<u64,Msg>, mut s: State, kind: u64, x: i64, y
     }
 }
 
-test "picker routing handles arrows, escape, click away and all nine budgets" {
+fn picker_click(mut r: ui.app.Runner<u64,Msg>, mut s: State, x: i64, y: i64) needs { ui.WindowHost, Platform } {
+    send_picker(mut r,mut s,4,x,y)
+    send_picker(mut r,mut s,5,x,y)
+}
+
+test "picker routing handles keyboard, destinations, scope, decimal MB and clear" {
     provide { ui.WindowHost, Platform } {
         let r = ui.app.Runner.open_headless<u64,Msg>(.Scale1x)
         defer r.close()
         let s = State { dark:true }
         send_picker(mut r,mut s,0,0,0)
-        send_picker(mut r,mut s,4,428,76)
-        send_picker(mut r,mut s,5,428,76)
+        picker_click(mut r,mut s,428,76)
         assert s.picker == .Quality
         send_picker(mut r,mut s,7,63233,0)
-        assert s.cursor == 2
+        assert s.cursor == 1
         send_picker(mut r,mut s,7,27,0)
-        assert s.picker == .Closed && s.quality == "balanced"
-        send_picker(mut r,mut s,4,380,76)
-        send_picker(mut r,mut s,5,380,76)
+        assert s.picker == .Closed && s.quality == "smart"
+        picker_click(mut r,mut s,380,76)
         send_picker(mut r,mut s,7,63232,0)
         send_picker(mut r,mut s,7,13,0)
-        assert s.picker == .Closed && s.quality == "high"
-        send_picker(mut r,mut s,4,288,76)
-        send_picker(mut r,mut s,5,288,76)
+        assert s.picker == .Closed && s.quality == "aggressive"
+        picker_click(mut r,mut s,288,76)
         assert s.picker == .Size
-        send_picker(mut r,mut s,4,36,205)
-        send_picker(mut r,mut s,5,36,205)
-        assert s.picker == .Closed && s.limit == 2
-        for i in 0..9u64 {
-            send_picker(mut r,mut s,4,288,76)
-            send_picker(mut r,mut s,5,288,76)
-            let x = 156i64+(i%3).to_i64()*67
-            let y = 116i64+(i/3).to_i64()*33
-            send_picker(mut r,mut s,4,x,y)
-            send_picker(mut r,mut s,5,x,y)
+        picker_click(mut r,mut s,36,205)
+        assert s.picker == .Closed && s.limit == 0
+        for i in 1..4u64 {
+            picker_click(mut r,mut s,288,76)
+            picker_click(mut r,mut s,220,141+27*i.to_i64())
             assert s.picker == .Closed && s.limit == SIZES[i]
         }
+        picker_click(mut r,mut s,288,76)
+        picker_click(mut r,mut s,275,113)
+        assert s.per_file
+        picker_click(mut r,mut s,181,249)
+        for code in [50i64,46i64,53i64] { send_picker(mut r,mut s,8,code,code) }
+        assert s.custom == "2.5"
+        picker_click(mut r,mut s,294,249)
+        assert s.limit == 2500000 && s.picker == .Closed
+        picker_click(mut r,mut s,288,76)
+        picker_click(mut r,mut s,220,141)
+        assert s.limit == 0 && s.picker == .Closed
     }
+}
+
+test "decimal MB conversion is exact and rejects malformed inputs" {
+    assert custom_bytes(".5") == 500000
+    assert custom_bytes("0,001") == 1000
+    assert custom_bytes("9999.999") == 9999999000
+    assert limit_value(2035000) == "2.035"
+    assert limit_value(2010000) == "2.01"
+    assert limit_value(2500000) == "2.5"
+    for bad in ["","0","0.0001","1..1","1a","-1","10000","1."] { assert custom_bytes(bad) == 0 }
+}
+
+test "unlimited, per-file and combined budgets govern the complete handoff" {
+    let s = State {}
+    assert s.limit == 0 && s.quality == "smart"
+    for i in 0..2u64 {
+        s.rows.push(Row {id:i+1,batch:1,path:"a",title:"a",phase:.Ready,selected:true,bytes:8000000,output:"b"})
+    }
+    assert share(s).len() == 2 && !over_limit(s,selection(s))
+    s.limit = 10000000
+    assert share(s).len() == 0 && over_limit(s,selection(s))
+    s.per_file = true
+    assert share(s).len() == 2 && !over_limit(s,selection(s))
+    s.rows[0].bytes = 10000001
+    assert share(s).len() == 0 && over_limit(s,selection(s))
+}
+
+test "headless compression defaults to smart and accepts explicit old comparison options" {
+    let s = State {}
+    let files: Vec<str> = []
+    assert command_options(mut s,["a.mov"],mut files)
+    assert s.quality == "smart" && s.limit == 0
+    assert command_options(mut s,["--quality","balanced","--total","2MB","--","b.mov"],mut files)
+    assert s.quality == "balanced" && s.limit == 2000000 && !s.per_file
+    assert files == ["a.mov","b.mov"]
+    assert !command_options(mut s,["--total","2MB","--max-size","1MB","a.jpg"],mut files)
 }

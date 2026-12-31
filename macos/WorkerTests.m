@@ -3,7 +3,7 @@
 #import <Foundation/Foundation.h>
 #include <signal.h>
 
-extern BOOL BCStart(NSString *, NSArray *, NSString *, NSString *, NSUInteger);
+extern BOOL BCStart(NSString *, NSArray *, NSString *, BOOL, NSString *, NSUInteger);
 extern void BCCancel(void);
 static NSUInteger expected;
 static NSDictionary *result;
@@ -24,8 +24,8 @@ static void until(BOOL (^finished)(void)) {
 static void submit(NSString *tool, NSArray *files, NSString *cap) {
     result = nil;
     expected++;
-    NSCAssert(BCStart(tool, files, cap, @"balanced", expected), @"Start failed");
-    NSCAssert(!BCStart(tool, files, cap, @"small", expected + 1), @"Accepted overlapping job");
+    NSCAssert(BCStart(tool, files, cap, NO, @"balanced", expected), @"Start failed");
+    NSCAssert(!BCStart(tool, files, cap, NO, @"small", expected + 1), @"Accepted overlapping job");
 }
 
 static void waitForReport(BOOL success) {
@@ -52,6 +52,16 @@ int main(int argc, const char **argv) {
         @try {
             NSString *svg = @"<svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><rect width='80' height='80' fill='blue'/></svg>";
             writeText(source, svg);
+            for (NSString *mode in @[@"smart",@"lossless",@"aggressive"]) {
+                result = nil;
+                expected++;
+                NSCAssert(BCStart(engine,@[source],@"",NO,mode,expected),@"Uncapped launch failed");
+                waitForReport(YES);
+            }
+            result = nil;
+            expected++;
+            NSCAssert(BCStart(engine,@[source],@"1B",YES,@"smart",expected),@"Per-file launch failed");
+            waitForReport(NO);
             submit(engine, @[source], @"2MB");
             waitForReport(YES);
             NSCAssert(![result[@"written"] boolValue] && result[@"files"][0][@"output"] == NSNull.null,

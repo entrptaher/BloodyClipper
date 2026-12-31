@@ -82,9 +82,11 @@ static NSData *readResult(FILE *stream, size_t limit) {
 }
 
 static NSDictionary *runEngine(BCWorkerJob *job, NSString *engine, NSArray<NSString *> *paths,
-                                NSString *limit, NSString *quality, FILE *out, FILE *err) {
-    NSArray<NSString *> *args = [@[engine, @"compress", @"--json", @"--total", limit,
-                                  @"--quality", quality, @"--"] arrayByAddingObjectsFromArray:paths];
+                                NSString *limit, BOOL each, NSString *quality, FILE *out, FILE *err) {
+    NSMutableArray<NSString *> *args = [@[engine, @"compress", @"--json"] mutableCopy];
+    if (limit.length) [args addObjectsFromArray:@[each ? @"--max-size" : @"--total",limit]];
+    [args addObjectsFromArray:@[@"--quality",quality,@"--"]];
+    [args addObjectsFromArray:paths];
     char **argv = calloc(args.count + 1, sizeof(char *));
     if (!argv) return failure(@"Out of memory.");
     posix_spawnattr_t attr = NULL;
@@ -135,9 +137,9 @@ static NSDictionary *runEngine(BCWorkerJob *job, NSString *engine, NSArray<NSStr
     return result;
 }
 
-BOOL BCStart(NSString *engine, NSArray<NSString *> *paths, NSString *limit, NSString *quality, NSUInteger jobID) {
+BOOL BCStart(NSString *engine, NSArray<NSString *> *paths, NSString *limit, BOOL each, NSString *quality, NSUInteger jobID) {
     if (!NSThread.isMainThread || activeJob || !engine.isAbsolutePath || !paths.count ||
-        !limit.length || ![@[@"balanced", @"high", @"small"] containsObject:quality]) return NO;
+        !limit || ![@[@"smart",@"lossless",@"aggressive",@"balanced", @"high", @"small"] containsObject:quality]) return NO;
     for (NSString *path in paths) if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath) return NO;
     NSArray *files = [[NSArray alloc] initWithArray:paths copyItems:YES];
     engine = engine.copy;
@@ -153,7 +155,7 @@ BOOL BCStart(NSString *engine, NSArray<NSString *> *paths, NSString *limit, NSSt
             // Anonymous temporary streams cannot fill up and block each other
             // like stdout/stderr pipes. Only bounded data is read into memory.
             FILE *out = tmpfile(), *err = tmpfile();
-            NSDictionary *report = out && err ? runEngine(job, engine, files, limit, quality, out, err)
+            NSDictionary *report = out && err ? runEngine(job, engine, files, limit, each, quality, out, err)
                                                : failure(@"Cannot open temporary files.");
             if (out) fclose(out);
             if (err) fclose(err);

@@ -7,14 +7,14 @@ pub extern service Platform {
     fn events_fd() -> i32 = "bc_events_fd"
     fn close_events() = "bc_close_events"
     fn sync_drop(files: [u8], count: u64, busy: u32, show_handle: u32) = "bc_sync_drop"
-    fn save_setting(limit: u64, quality: [u8]) = "bc_save_setting"
+    fn save_setting(limit: u64, each: u32, quality: [u8]) = "bc_save_setting"
     fn menu(kind: u32, inset: u64, top: u64, enabled: u32) -> u32 = "bc_menu"
     fn mark(mut out: [u8]) -> u64 = "bc_mark"
     fn mounted() = "bc_mounted"
     fn wait() = "bc_wait"
     fn poll() -> u64 = "bc_poll"
     fn take(mut out: [u8]) -> u64 = "bc_take"
-    fn submit(engine: [u8], paths: [u8], limit: [u8], quality: [u8], id: u64) -> i32 = "bc_submit"
+    fn submit(engine: [u8], paths: [u8], limit: [u8], each: u32, quality: [u8], id: u64) -> i32 = "bc_submit"
     fn action(code: u32, items: [u8], count: u64, busy: u32) -> i32 = "bc_action"
 }
 

@@ -24,7 +24,7 @@ swift "$RUST_SOURCE/tests/MediaFixtures.swift" "$fixtures"
 python3 race.py "$RUST_SOURCE/target/RustyClipper.app" "$BLOOD_SOURCE/build/BloodyClipper.app" "$fixtures" local.json
 ```
 
-The runner copies each bundle to temporary storage, verifies the signatures and requires identical MediaWorker hashes. It measures the signed regular-file lengths in decimal bytes. Both apps use Balanced and a combined limit of 2,000,000 bytes. BloodyClipper uses those settings in its file-only entry point. RustyClipper receives the equivalent explicit options.
+The runner copies each bundle to temporary storage, verifies the signatures and requires identical MediaWorker hashes. It measures the signed regular-file lengths in decimal bytes. Both apps use Balanced and a combined limit of 2,000,000 bytes. The original 0.5.0 build used these defaults. The runner now passes both options explicitly to each app. Use BloodyClipper 0.6.0 or newer when rerunning.
 
 One test uses a generated two-page PDF, a one-second ProRes movie and a JPEG. The other uses three copies of the same JPEG under distinct names. Each test warms up each app once and runs six timed pairs, alternating which app runs first. Fresh input copies, checksum validation and decoding happen outside the timer. The timer covers process launch, compression and exit. It excludes the GUI, clipboard and network.
 

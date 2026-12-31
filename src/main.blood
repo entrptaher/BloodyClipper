@@ -1,8 +1,8 @@
 namespace bloodyclipper
 
-@derive(Copy, Eq)
+@derive(Eq)
 enum Msg {
-    Dismiss, Move { step: u64 }, Pick { index: u64 }, Choose, Paste, Compress, Copy, Clear, Limit, Quality, All, Pulse, Cancel,
+    Scope { each: bool }, Edit { value: str }, Dismiss, Move { step: u64 }, Pick { index: u64 }, Choose, Paste, Compress, Copy, Clear, Limit, Quality, All, Pulse, Cancel,
     Settings, Batch, CopyOne { id: u64 }, More { id: u64 }, Hide, Compact, Auto, Collect, Replace, Select { id: u64 }, Remove { id: u64 }
 }
 
@@ -18,8 +18,8 @@ fn pump(mut s: State) needs { Platform, std.sys.Process, std.sys.Env } {
     let paths = begin(mut s)
     if paths.len() > 0 {
         let payload = encode_paths(paths)
-        let cap = "${s.limit}MB"
-        if Platform.submit(engine(), payload.view_of(), cap, s.quality, s.active) == 0 {
+        let cap = if s.limit == 0 { "" } else { "${s.limit}B" }
+        if Platform.submit(engine(), payload.view_of(), cap, if s.per_file { 1u32 } else { 0u32 }, s.quality, s.active) == 0 {
             fail_batch(mut s)
             s.note = "Compression engine unavailable"
         }
@@ -34,7 +34,7 @@ fn consume(mut s: State, e: Event) {
     }
     if e.kind == "appearance" { s.dark = e.job != 0; return }
     if e.kind == "motion" { s.reduced = e.job != 0; return }
-    if e.kind == "limit" { s.limit = e.job; return }
+    if e.kind == "limit" { s.limit = e.job; s.per_file = e.note == "each"; return }
     if e.kind == "quality" {
         s.quality = e.note.clone()
         if selection(s).exportable > 0 { s.note = "Press Return to recompress the selection" }
@@ -112,7 +112,7 @@ fn on(mut s: State, move msg: Msg) needs { ui.desktop.Host, Platform, ui.WindowH
     if picker_event(mut s,msg) { return }
     s.note = ""
     match msg {
-        .Quality | .Limit | .Pick { .. } | .Move { .. } | .Dismiss => {}
+        .Scope { .. } | .Edit { .. } | .Quality | .Limit | .Pick { .. } | .Move { .. } | .Dismiss => {}
         .Settings => {
             if !s.settings { s.frozen_height = tray_height(s) }
             s.settings = !s.settings

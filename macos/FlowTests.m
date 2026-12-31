@@ -65,10 +65,25 @@ int main(int argc, const char **argv) {
         assert([arrival[@"kind"] isEqual:@"collected"] && [arrival[@"items"] count]==1);
         NSString *source = arrival[@"items"][0][@"path"];
         assert([original isEqual:[NSData dataWithContentsOfFile:source]]);
+        // A quality warning must never silently replace a clipboard payload.
+        for (NSString *info in @[@"Detail risk · Try ~24 MB · H.264", @"JPEG · Sample PSNR 23.1 dB · Check detail"]) {
+            currentJob = 16;
+            currentPaths = @[source];
+            BCFinished(16,@{@"ok":@YES,@"files":@[@{@"input":source,@"output":@"/mock/file.jpg",
+                @"before":@5000,@"after":@3000,@"info":info}]});
+            NSDictionary *warning = nextEvent();
+            assert([warning[@"kind"] isEqual:@"done"]);
+            assert([warning[@"note"] containsString:@"detail"] || [warning[@"note"] containsString:@"24 MB"]);
+            assert([original isEqual:[testBoard dataForType:@"public.jpeg"]]);
+        }
+        currentJob = 16;
+        currentPaths = @[source];
+        BCFinished(16,@{@"ok":@NO,@"files":@[@{@"error":@"Quality risk · Try ~24 MB or trim"}]});
+        assert([nextEvent()[@"note"] containsString:@"24 MB"]);
         const uint8_t *exe = (const uint8_t *)engine.UTF8String;
         const uint8_t *file = (const uint8_t *)source.UTF8String;
         assert(bc_submit(exe,strlen((const char *)exe),file,strlen((const char *)file),
-                   (const uint8_t *)"2MB",3,(const uint8_t *)"balanced",8,17));
+                   (const uint8_t *)"2MB",3,0,(const uint8_t *)"balanced",8,17));
         NSDictionary *completion = nextEvent();
         assert([completion[@"job"] isEqual:@17] && [completion[@"kind"] isEqual:@"done"]);
         NSString *output = completion[@"items"][0][@"result"];
@@ -92,6 +107,26 @@ int main(int argc, const char **argv) {
         BCReceiveFiles(@[source]);
         assert(readable(fd) && [nextEvent()[@"kind"] isEqual:@"added"] && !readable(fd));
         bc_close_events();
+        // Register volatile values only. Verify legacy limits migrate once
+        // and an explicitly cleared cap wins over a stale TotalMB key.
+        NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+        for (NSDictionary *keys in @[
+            @{@"TotalMB":@25, @"Quality":@"small"},
+            @{@"TotalMB":@25, @"LimitBytes":@0, @"Quality":@"high"},
+            @{@"TotalMB":@25, @"LimitBytes":@2500000, @"PerFile":@YES, @"Quality":@"lossless"}]) {
+            [prefs registerDefaults:keys];
+            restoreSettings();
+            NSDictionary *cap = nil, *mode = nil;
+            while (bc_poll()) {
+                NSDictionary *event = nextEvent();
+                if ([event[@"kind"] isEqual:@"limit"]) cap = event;
+                if ([event[@"kind"] isEqual:@"quality"]) mode = event;
+            }
+            assert([cap[@"job"] isEqual:keys[@"LimitBytes"] ?: @25000000]);
+            assert([cap[@"note"] isEqual:keys[@"PerFile"] ? @"each" : @""]);
+            NSString *expected = @{@"small":@"aggressive",@"high":@"smart",@"lossless":@"lossless"}[keys[@"Quality"]];
+            assert([mode[@"note"] isEqual:expected]);
+        }
         [testBoard releaseGlobally];
         puts("Private clipboard → worker → copy-back → handoff checks passed.");
     }

@@ -35,13 +35,13 @@ fn face(size: f32, strong: bool, color: u32) -> ui.Style {
 fn button(mut v: ui.View<Msg>, key: str, label: str, msg: Msg, p: Palette) {
     let style = v.style(ui.Style { bg:.Some(rgb(p.soft)), hover_bg:.Some(rgb(p.hover)),
         radius:8.0, text_align:.Some(.Center), ..face(12.0,true,p.accent) }.with_pad_xy(10.0,6.0))
-    v.button_box(key,label,.Hug,.Fixed(28.0),style,msg)
+    v.button_box(key,label,.Hug,.Fixed(28.0),style,msg.clone())
 }
 
 fn tool(mut v: ui.View<Msg>, key: str, glyph: str, label: str, p: Palette, msg: Msg) {
     let hover = v.style(ui.Style { hover_bg:.Some(rgb(p.hover)), radius:8.0 })
     v.system_symbol_styled(key,glyph,28.0,15.0,1u8,.Color(rgb(p.muted)),hover)
-    v.on_click(msg)
+    v.on_click(msg.clone())
     v.describe(0u8,label)
 }
 
@@ -49,7 +49,7 @@ fn tool(mut v: ui.View<Msg>, key: str, glyph: str, label: str, p: Palette, msg: 
 fn toggle(mut v: ui.View<Msg>, key: str, label: str, enabled: bool, msg: Msg, p: Palette, strong: bool) {
     let text = v.style(face(if strong { 13.0 } else { 12.5 },strong,p.ink))
     v.row(key,ui.Box { w:.Hug, h:.Fixed(30.0), align:.Center, gap:7.0 }) { mut v =>
-        v.on_click(msg)
+        v.on_click(msg.clone())
         v.describe(0u8,label)
         v.describe_switch(enabled)
         let position = v.spring("slide",if enabled { 1.0 } else { 0.0 },ui.motion.SWIFT)
@@ -67,7 +67,7 @@ fn check(mut v: ui.View<Msg>, enabled: bool, label: str, msg: Msg, p: Palette) {
     let style = v.style(ui.Style { radius:6.0, bg:.Some(rgb(if enabled { p.button } else { p.bg })),
         border:.Some(rgb(p.muted).with_alpha(0.65)),border_w:if enabled { 0.0 } else { 1.0 } })
     v.row("check",ui.Box {style,w:.Fixed(19.0),h:.Fixed(19.0),align:.Center,justify:.Center}) { mut v =>
-        v.on_click(msg)
+        v.on_click(msg.clone())
         v.describe(0u8,label)
         v.describe_switch(enabled)
         if enabled { v.system_symbol("tick","checkmark",17.0,13.0,2u8,.Color(rgb(0xFFFFFFu32))) }
@@ -75,25 +75,27 @@ fn check(mut v: ui.View<Msg>, enabled: bool, label: str, msg: Msg, p: Palette) {
 }
 
 fn quality_width(s: State) -> u64 {
-    if s.quality == "high" { 111 } else if s.quality == "small" { 83 } else { 91 }
+    if s.quality == "aggressive" { 111 } else if s.quality == "lossless" { 91 } else { 75 }
 }
 
 fn options(mut v: ui.View<Msg>, s: State, p: Palette) {
     let pill = v.style(ui.Style {bg:.Some(rgb(p.soft)),hover_bg:.Some(rgb(p.hover)),radius:8.0})
     let text = v.style(face(13.0,true,p.accent))
     let small = v.style(face(12.0,false,p.accent))
-    let quality = if s.quality == "balanced" { "Balanced" } else if s.quality == "high" { "High quality" } else { "Smaller" }
+    let quality = if s.quality == "smart" { "Smart" } else if s.quality == "lossless" { "Lossless" } else { "Aggressive" }
+    let scope = if s.per_file { "each" } else { "total" }
+    let cap = if s.limit == 0 { "No limit" } else { "${limit_value(s.limit)} MB $scope" }
     v.row("options",ui.Box {h:.Fixed(42.0),align:.Center,gap:6.0}) { mut v =>
         toggle(mut v,"auto","Auto-compress",s.automatic,.Auto,p,true)
         v.spacer("space",.Fill,.Hug)
         v.row("limit",ui.Box {style:pill,w:.Hug,h:.Fixed(28.0),align:.Center}.with_pad_xy(8.0,0.0)) { mut v =>
             v.on_click(.Limit)
-            v.describe(if s.picker == .Size { ui.EXPANDED } else { 0u8 },"Combined size limit")
-            v.label_styled("${s.limit} MB total",small)
+            v.describe(if s.picker == .Size { ui.EXPANDED } else { 0u8 },"Optional size limit")
+            v.label_styled(cap,small)
         }
         v.row("quality",ui.Box {style:pill,w:.Fixed(quality_width(s).to_f32()),h:.Fixed(28.0),align:.Center,justify:.Center,gap:5.0}) { mut v =>
             v.on_click(.Quality)
-            v.describe(if s.picker == .Quality { ui.EXPANDED } else { 0u8 },"Compression quality")
+            v.describe(if s.picker == .Quality { ui.EXPANDED } else { 0u8 },"Compression mode")
             v.label_styled(quality,text)
             v.system_symbol("arrow",if s.picker == .Quality { "chevron.up" } else { "chevron.down" },14.0,11.0,2u8,.Color(rgb(p.accent)))
         }
@@ -223,6 +225,10 @@ fn file_row(mut v: ui.View<Msg>, row: Row, p: Palette, tick: u64) {
             v.on_click(.Select { id })
             v.text_box("title",row.title,.Fill,.Fixed(17.0),label)
             v.text_box("size",info,.Fill,.Fixed(16.0),hint)
+            if row.phase == .Ready && (row.detail.starts_with("Detail risk") || row.detail.starts_with("Sample ") || row.detail.starts_with("Check detail")) {
+                let annotation = v.style(face(11.0,false,if row.detail.starts_with("Detail risk") || row.detail.ends_with("Check detail") { p.accent } else { p.muted }))
+                v.text_box("quality",row.detail,.Fill,.Fixed(14.0),annotation)
+            }
         }
         v.row("actions",ui.Box { w:.Hug,align:.Center,gap:1.0 }) { mut v =>
             if row.phase == .Ready {
@@ -238,24 +244,33 @@ fn file_row(mut v: ui.View<Msg>, row: Row, p: Palette, tick: u64) {
     }
 }
 
-fn summary(s: State, count: u64, used: u64, ready: u64) -> str {
+fn summary(s: State, stats: Selection) -> str {
     if s.note != "" { return s.note.clone() }
+    let count = stats.count
+    let ready = stats.ready
     if count == 0 { return "${s.rows.len()} in tray  ·  Select to share" }
-    let cap = s.limit*1000000
-    if used > cap { return "${size_label(used)}  ·  ${size_label(used-cap)} over" }
-    if ready == count { return "$ready ready  ·  ${size_label(used)} of ${size_label(cap)}" }
-    if s.active != 0 { return "$ready of $count ready  ·  ${size_label(used)}" }
+    let used = budget_used(s,stats)
+    if over_limit(s,stats) {
+        let scope = if s.per_file { "Largest file" } else { "Batch" }
+        return "$scope  ·  ${size_label(used-s.limit)} over"
+    }
+    if ready == count {
+        if s.limit == 0 { return "$ready ready  ·  ${size_label(stats.bytes)} total" }
+        if s.per_file { return "$ready ready  ·  Largest ${size_label(used)}" }
+        return "$ready ready  ·  ${size_label(used)} of ${size_label(s.limit)}"
+    }
+    if s.active != 0 { return "$ready of $count ready  ·  ${size_label(stats.bytes)}" }
     "$count selected  ·  $ready ready"
 }
 
 fn queue_view(mut v: ui.View<Msg>, s: State, p: Palette, stats: Selection) {
     let count = stats.count
-    let used = stats.bytes
-    let over = used > s.limit*1000000
+    let used = budget_used(s,stats)
+    let over = over_limit(s,stats)
     let label = v.style(face(13.0,true,if over { p.accent } else { p.ink }))
     v.row("summary",ui.Box {gap:8.0,align:.Center,h:.Fixed(42.0)}.with_pad_xy(3.0,0.0)) { mut v =>
         check(mut v,count == s.rows.len(),"Select all",.All,p)
-        v.text_box("info",summary(s,count,used,stats.ready),.Fill,.Fixed(18.0),label)
+        v.text_box("info",summary(s,stats),.Fill,.Fixed(18.0),label)
         if s.active != 0 { button(mut v,"cancel-all","Cancel all",.Cancel,p) }
         tool(mut v,"batch","ellipsis","Selection actions",p,.Batch)
         tool(mut v,"clear","trash","Clear tray",p,.Clear)
@@ -264,10 +279,16 @@ fn queue_view(mut v: ui.View<Msg>, s: State, p: Palette, stats: Selection) {
     v.scroll("files",ui.Box {h:.Fixed(rows.to_f32()*65.0),gap:0.0}) { mut v =>
         for row in s.rows { file_row(mut v,row,p,if s.reduced { 0u64 } else { s.tick }) }
     }
+    if s.limit == 0 {
+        let edge = v.style(ui.Style {bg:.Some(rgb(p.line))})
+        v.rect("line",ui.Box {style:edge,h:.Fixed(1.0)})
+        v.spacer("baseline",.Hug,.Fixed(2.0))
+        return
+    }
     let track = v.style(ui.Style {bg:.Some(rgb(p.line)),radius:1.5,clip_children:true})
     let fill = v.style(ui.Style {bg:.Some(rgb(if over || s.active != 0 { p.accent } else { p.good })),radius:1.5})
     let span = v.width()-28.0
-    let target = if over { span } else { used.to_f32()*span/(s.limit*1000000).to_f32() }
+    let target = if over { span } else { used.to_f32()*span/s.limit.to_f32() }
     let width = v.spring("used-width",target,ui.motion.SWIFT)
     v.row("budget",ui.Box {style:track,h:.Fixed(3.0)}) { mut v =>
         if width > 0.0 { v.rect("size",ui.Box {style:fill,w:.Fixed(width),h:.Fill}) }
@@ -276,7 +297,6 @@ fn queue_view(mut v: ui.View<Msg>, s: State, p: Palette, stats: Selection) {
 
 fn footer(mut v: ui.View<Msg>, s: State, p: Palette, stats: Selection) {
     let count = stats.count
-    let used = stats.bytes
     let ready = stats.exportable
     let soft = v.style(ui.Style {bg:.Some(rgb(p.soft)),radius:8.0})
     let accent = v.style(face(13.0,true,p.accent))
@@ -306,7 +326,7 @@ fn footer(mut v: ui.View<Msg>, s: State, p: Palette, stats: Selection) {
         } else if count == 0 && s.rows.len() > 0 {
             button(mut v,"all","Select all",.All,p)
         } else if count > 0 && s.active == 0 {
-            button(mut v,"go",if used > s.limit*1000000 { "Fit to limit" } else { "Compress $count" },.Compress,p)
+            button(mut v,"go",if over_limit(s,stats) { "Fit to limit" } else { "Compress $count" },.Compress,p)
         }
     }
 }

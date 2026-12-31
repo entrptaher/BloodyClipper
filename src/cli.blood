@@ -22,8 +22,45 @@ fn engine() -> str needs { std.sys.Env, std.sys.Process } {
 }
 
 // File arguments bypass the window, preferences and system pasteboard.
-fn command(files: Vec<str>) -> u8 needs { Platform, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+fn command_options(mut s: State, args: Vec<str>, mut files: Vec<str>) -> bool {
+    let i = 0u64
+    let options = true
+    while i < args.len() {
+        let arg = args[i]
+        i += 1
+        if options && arg == "--" {
+            options = false
+        } else if options && arg == "--quality" {
+            if i == args.len() { return false }
+            let q = args[i]
+            if q != "smart" && q != "lossless" && q != "aggressive" &&
+                q != "high" && q != "balanced" && q != "small" { return false }
+            s.quality = q.clone()
+            i += 1
+        } else if options && (arg == "--total" || arg == "--max-size") {
+            if i == args.len() || s.limit != 0 { return false }
+            let raw = args[i]
+            if !raw.ends_with("MB") && !raw.ends_with("mb") { return false }
+            s.limit = parse_mb(raw,raw.len()-2)
+            if s.limit == 0 { return false }
+            s.per_file = arg == "--max-size"
+            i += 1
+        } else if options && arg.starts_with("--") {
+            return false
+        } else {
+            files.push(arg.clone())
+        }
+    }
+    files.len() != 0
+}
+
+fn command(args: Vec<str>) -> u8 needs { Platform, std.sys.Process, std.sys.Env, std.sys.Stdio } {
     let s = State {}
+    let files: Vec<str> = []
+    if !command_options(mut s,args,mut files) {
+        std.sys.Stdio.eprintln("BloodyClipper [--quality smart|lossless|aggressive] [--total 20MB | --max-size 10MB] [--] FILE…")
+        return 2
+    }
     let _ = action(ADD, files, 0, false)
     if poll() is .Some(event) { consume(mut s,event) }
     if s.rows.len() != files.len() {
@@ -41,6 +78,9 @@ fn command(files: Vec<str>) -> u8 needs { Platform, std.sys.Process, std.sys.Env
         return 1
     }
     std.sys.Stdio.eprintln("${s.before} B → ${selected_size(s)} B")
+    for row in s.rows {
+        if row.detail != "" { std.sys.Stdio.eprintln("${row.title} · ${row.detail}") }
+    }
     for path in outputs { std.sys.Stdio.eprintln(path) }
     0
 }

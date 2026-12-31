@@ -34,8 +34,11 @@ struct State {
     serial: u64 = 0
     active: u64 = 0
     before: u64 = 0
-    limit: u64 = 2
-    quality: str = "balanced"
+    // Bytes. Zero disables the target completely.
+    limit: u64 = 0
+    per_file: bool = false
+    custom: str = ""
+    quality: str = "smart"
     automatic: bool = true
     collect: bool = false
     replace: bool = false
@@ -70,6 +73,7 @@ struct Selection {
     ready: u64 = 0
     bytes: u64 = 0
     exportable: u64 = 0
+    biggest: u64 = 0
 }
 
 @budget(max_heap_allocs: 0)
@@ -82,13 +86,22 @@ fn selection(s: State) -> Selection {
         if row.phase == .Ready {
             info.ready += 1
             info.bytes += row.bytes
+            if row.bytes > info.biggest { info.biggest = row.bytes }
             if row.output == "" { valid = false }
         }
     }
-    if valid && info.ready == info.count && info.bytes <= s.limit * 1000000 {
+    if valid && info.ready == info.count && !over_limit(s,info) {
         info.exportable = info.ready
     }
     info
+}
+
+fn budget_used(s: State, info: Selection) -> u64 {
+    if s.per_file { info.biggest } else { info.bytes }
+}
+
+fn over_limit(s: State, info: Selection) -> bool {
+    s.limit != 0 && budget_used(s,info) > s.limit
 }
 
 fn count_selected(s: State) -> u64 {
@@ -106,7 +119,7 @@ fn selected_size(s: State) -> u64 {
 // A drag is always the complete checked selection, never an accidental subset.
 fn share(s: State) -> Vec<str> {
     let paths: Vec<str> = []
-    if selected_size(s) > s.limit * 1000000 { return paths }
+    if selection(s).exportable == 0 { return paths }
     for row in s.rows {
         if row.selected {
             if row.phase != .Ready || row.output == "" { return [] }

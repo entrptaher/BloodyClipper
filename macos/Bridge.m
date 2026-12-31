@@ -16,7 +16,7 @@ void BCSetCollect(BOOL);
 void BCCleanupClipboardFiles(void);
 BOOL BCCopy(NSArray<NSString *> *);
 BOOL BCReplaceIfUnchanged(NSArray<NSString *> *, NSArray<NSString *> *);
-BOOL BCStart(NSString *, NSArray<NSString *> *, NSString *, NSString *, NSUInteger);
+BOOL BCStart(NSString *, NSArray<NSString *> *, NSString *, BOOL, NSString *, NSUInteger);
 void BCCancel(void);
 
 static NSMutableArray<NSData *> *events;
@@ -119,30 +119,47 @@ void BCFinished(NSUInteger job, NSDictionary *report) {
     currentPaths = nil;
     if (![report[@"ok"] boolValue]) {
         NSString *failure = report[@"error"];
-        if (failure.length > 50) failure = nil;
+        for (NSDictionary *file in report[@"files"]) {
+            NSString *reason = file[@"error"];
+            if (![reason isKindOfClass:NSString.class] || !reason.length) continue;
+            failure = reason;
+            if ([reason containsString:@"risk"]) break;
+        }
+        if (failure.length > 100) failure = [failure substringToIndex:100];
         post(@"failed",job,@[],failure.length ? failure : @"Couldn’t fit batch · raise the limit or retry");
         return;
     }
     NSMutableArray *rows = [NSMutableArray new];
     NSMutableArray *outputs = [NSMutableArray new];
     BOOL smaller = YES;
+    NSString *warning = nil;
     for (NSDictionary *file in report[@"files"]) {
         NSString *path = file[@"input"];
         NSString *out = [file[@"output"] isKindOfClass:NSString.class] ? file[@"output"] : path;
         NSNumber *before = file[@"before"];
         NSNumber *after = file[@"after"];
         if ([after compare:before] != NSOrderedAscending || [out isEqual:path]) smaller = NO;
-        NSString *detail = [out isEqual:path] ? @"Original kept" :
-            [NSString stringWithFormat:@"%@ → %@",
-              [NSByteCountFormatter stringFromByteCount:before.longLongValue countStyle:NSByteCountFormatterCountStyleFile],
-              [NSByteCountFormatter stringFromByteCount:after.longLongValue countStyle:NSByteCountFormatterCountStyleFile]];
+        NSString *info = [file[@"info"] isKindOfClass:NSString.class] ? file[@"info"] : @"";
+        NSString *detail = @"";
+        if ([info hasPrefix:@"Detail risk"]) {
+            NSArray *parts = [info componentsSeparatedByString:@" · "];
+            detail = parts.count > 1 ? [NSString stringWithFormat:@"%@ · %@",parts[0],parts[1]] : info;
+            warning = detail;
+        } else {
+            NSRange sample = [info rangeOfString:@"Sample "];
+            if (sample.location != NSNotFound) detail = [info substringFromIndex:sample.location];
+            if ([info containsString:@"Check detail"]) {
+                if (!warning) warning = @"Check detail before sharing";
+                if (!detail.length) detail = @"Check detail";
+            }
+        }
         NSMutableDictionary *value = [entry(path,out,after,detail) mutableCopy];
         value[@"before"] = before;
         [rows addObject:value];
         [outputs addObject:out];
     }
-    BOOL replaced = copyBack && smaller && BCReplaceIfUnchanged(sources,outputs);
-    post(@"done",job,rows,replaced ? @"Copied smaller result" : @"");
+    BOOL replaced = !warning && copyBack && smaller && BCReplaceIfUnchanged(sources,outputs);
+    post(@"done",job,rows,warning ?: (replaced ? @"Copied smaller result" : @""));
 }
 
 static NSString *utf8(const uint8_t *p, uint64_t n) {
@@ -154,7 +171,7 @@ static NSArray *pathsFrom(const uint8_t *p, uint64_t n) {
 }
 
 int32_t bc_submit(const uint8_t *exe,uint64_t e,const uint8_t *items,uint64_t n,
-                  const uint8_t *cap,uint64_t l,const uint8_t *q,uint64_t m,uint64_t job) {
+                  const uint8_t *cap,uint64_t l,uint32_t each,const uint8_t *q,uint64_t m,uint64_t job) {
     @autoreleasepool {
         NSString *engine = utf8(exe,e);
         if (![engine isAbsolutePath]) {
@@ -164,7 +181,7 @@ int32_t bc_submit(const uint8_t *exe,uint64_t e,const uint8_t *items,uint64_t n,
             }
         }
         NSArray *paths = pathsFrom(items,n);
-        if (!BCStart(engine, paths, utf8(cap,l), utf8(q,m),job)) return 0;
+        if (!BCStart(engine, paths, l ? utf8(cap,l) : @"", each != 0, utf8(q,m),job)) return 0;
         currentJob = job;
         currentPaths = paths;
         return 1;
@@ -199,8 +216,7 @@ uint64_t bc_take(uint8_t *bytes, uint64_t n) {
 }
 
 // Do not persist clipboard opt-in or any file paths.
-static NSArray<NSNumber *> *limits(void) { return @[@1,@2,@5,@8,@10,@20,@25,@50,@100]; }
-static NSArray<NSString *> *qualities(void) { return @[@"high",@"balanced",@"small"]; }
+static NSArray<NSString *> *qualities(void) { return @[@"smart",@"lossless",@"aggressive"]; }
 @interface BCMenuChoice : NSObject
 @property NSInteger choice;
 @end
@@ -246,15 +262,13 @@ uint32_t bc_menu(uint32_t kind, uint64_t inset, uint64_t top, uint32_t enabled) 
     }
 }
 
-void bc_save_setting(uint64_t limit, const uint8_t *quality, uint64_t length) {
+void bc_save_setting(uint64_t limit, uint32_t each, const uint8_t *quality, uint64_t length) {
     @autoreleasepool {
         NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
-        if (limit) {
-            if ([limits() containsObject:@(limit)]) [settings setObject:@(limit) forKey:@"TotalMB"];
-        } else {
-            NSString *value = utf8(quality,length);
-            if ([qualities() containsObject:value]) [settings setObject:value forKey:@"Quality"];
-        }
+        [settings setObject:@(limit) forKey:@"LimitBytes"];
+        [settings setBool:each != 0 forKey:@"PerFile"];
+        NSString *value = utf8(quality,length);
+        if ([qualities() containsObject:value]) [settings setObject:value forKey:@"Quality"];
     }
 }
 
@@ -283,9 +297,18 @@ static void restoreSettings(void) {
         object:nil queue:NSOperationQueue.mainQueue
         usingBlock:^(NSNotification *note) { (void)note; motionPreference(); }];
     NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
-    NSNumber *limit = [settings objectForKey:@"TotalMB"];
+    NSNumber *limit = [settings objectForKey:@"LimitBytes"];
+    // Earlier builds wrote TotalMB only for explicitly selected budgets.
+    // An explicit zero takes precedence over the legacy value.
+    if (!limit) {
+        NSInteger old = [settings integerForKey:@"TotalMB"];
+        if (old > 0 && old <= 100) limit = @(old*1000000);
+    }
     NSString *quality = [settings stringForKey:@"Quality"];
-    if (limit && [limits() containsObject:limit]) post(@"limit",limit.unsignedIntegerValue,@[],@"");
+    if ([limit isKindOfClass:NSNumber.class] && limit.unsignedLongLongValue < 10000000000ULL)
+        post(@"limit",limit.unsignedIntegerValue,@[],[settings boolForKey:@"PerFile"] ? @"each" : @"");
+    if ([quality isEqual:@"small"]) quality = @"aggressive";
+    if ([quality isEqual:@"high"] || [quality isEqual:@"balanced"]) quality = @"smart";
     if (quality && [qualities() containsObject:quality]) post(@"quality",0,@[],quality);
     if ([settings boolForKey:@"Manual"]) post(@"manual",0,@[],@"");
 }

@@ -133,7 +133,7 @@ def main():
         assert len({app["executables"]["MediaWorker"] for app in apps.values()}) == 1
         commands = {
             "RustyClipper": [rust, "compress", "--json", "--quality", "balanced", "--total", "2MB", "--"],
-            "BloodyClipper": [blood],
+            "BloodyClipper": [blood, "--quality", "balanced", "--total", "2MB", "--"],
         }
         for group, sources in [("mixed", INPUTS), ("three_photos", ["Photo.jpg"] * 3)]:
             stats = measure(root, args.fixtures, sources, commands, report, args.pairs)
